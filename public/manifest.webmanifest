@@ -1,0 +1,22 @@
+{
+  "id": "/",
+  "name": "得吃助手 · 个人形象工作室",
+  "short_name": "得吃助手",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#151918",
+  "theme_color": "#151918",
+  "description": "成年人私人的沟通练习、形象和约会手记工作台。",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    {
+      "src": "/icons/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
