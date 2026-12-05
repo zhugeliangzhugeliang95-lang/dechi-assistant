@@ -39,19 +39,22 @@ function AnalysisForm({ onChat, initial }: { onChat: (v: ChatSeed) => void; init
   const request = useRef<AbortController | null>(null),
     output = useRef<HTMLDivElement>(null)
   useEffect(() => () => request.current?.abort(), [])
-  function invalidate() {
+  function clearAnalysis() {
     setResult(null)
+    setLead(0)
+    setChosenReports([])
+  }
+  function invalidate() {
+    clearAnalysis()
     setConsent(false)
     setError('')
     setNote('')
-    setLead(0)
-    setChosenReports([])
   }
   async function analyze() {
     if (!consent || !content.trim() || busy) return
     setBusy(true)
     setError('')
-    setResult(null)
+    clearAnalysis()
     const c = new AbortController()
     request.current = c
     const clean = redact(content),
@@ -67,7 +70,6 @@ function AnalysisForm({ onChat, initial }: { onChat: (v: ChatSeed) => void; init
       )
       if (c.signal.aborted) return
       setResult(res)
-      setLead(0)
       requestAnimationFrame(() => {
         output.current?.focus({ preventScroll: true })
         output.current?.scrollIntoView({ block: 'start' })
@@ -211,7 +213,7 @@ function AnalysisForm({ onChat, initial }: { onChat: (v: ChatSeed) => void; init
               checked={consent}
               onChange={(e) => {
                 setConsent(e.target.checked)
-                setResult(null)
+                clearAnalysis()
               }}
             />
             我已取得对方同意，并核对了脱敏后的原文。
