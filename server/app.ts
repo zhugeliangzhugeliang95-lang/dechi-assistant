@@ -1,47 +1,19 @@
 import { Hono } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
-import type { Context } from 'hono'
+import { fail, object, permission, session } from './http.ts'
+import type { Runtime, C } from './http.ts'
+import { replyState, conversationPace } from './pace.ts'
+import { learning } from './learning.ts'
+export type { Bindings } from './http.ts'
 import { HTTPException } from 'hono/http-exception'
 import type { DateNote, MemoryItem, Scene } from '../shared/domain.ts'
 import { redact, scenarios } from '../shared/domain.ts'
 import { boundaryAdvice, demoAdvice, observe, restricted } from './guidance.ts'
 import { liveAdvice, providerInfo } from './provider.ts'
-import type { ProviderConfig } from './provider.ts'
 import { DAY, prune } from './storage.ts'
-import type { Store } from './storage.ts'
 
-interface Session {
-  id: string
-  expires: number
-}
-export interface Bindings extends ProviderConfig {
-  cookieName?: string
-  db: Store
-  identity?: string
-  APP_ORIGIN?: string
-  providerFetch?: typeof fetch
-}
-type Runtime = { Bindings: Bindings; Variables: { session?: Session } }
-type C = Context<Runtime>
 const cookieName = (c: C) => c.env.cookieName ?? 'dc_session'
-const fail = (
-  code: 400 | 401 | 403 | 404 | 409 | 413 | 415 | 422 | 429 | 502 | 503,
-  message: string,
-): never => {
-  throw new HTTPException(code, { message })
-}
-async function object(c: C): Promise<Record<string, unknown>> {
-  let value: unknown
-  try {
-    value = await c.req.json()
-  } catch {
-    return fail(400, '请输入有效的 JSON 内容。')
-  }
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    return fail(400, '提交的内容格式有误。')
-  return value as Record<string, unknown>
-}
 function content(value: unknown, max: number, required = true): string {
   if (value === undefined && !required) return ''
   if (typeof value !== 'string' || value.length > max || (required && !value.trim()))
@@ -50,12 +22,6 @@ function content(value: unknown, max: number, required = true): string {
   if (restricted(result))
     return fail(422, '请移除敏感身份信息、未成年人或施压相关内容，只描述双方自愿分享的日常话题。')
   return result
-}
-function permission(v: unknown, msg: string) {
-  if (v !== true) fail(403, msg)
-}
-function session(c: C) {
-  return c.get('session') ?? fail(401, '请先确认成年并进入工作区。')
 }
 async function tokenId(token: string, identity: string) {
   const hash = await crypto.subtle.digest(
@@ -66,7 +32,13 @@ async function tokenId(token: string, identity: string) {
 }
 function contextFields(body: Record<string, unknown>) {
   permission(body.authorized, '请先确认已获许可并审核脱敏文字。')
-  return { content: content(body.content, 1600), interests: content(body.interests, 180, false) }
+  const state = body.replyState ?? 'open'
+  if (!replyState(state)) return fail(422, '对话状态无效。')
+  return {
+    content: content(body.content, 1600, state === 'open'),
+    interests: content(body.interests, 180, false),
+    state,
+  }
 }
 export const app = new Hono<Runtime>()
 app.use('/api/*', async (c, next) => {
@@ -90,7 +62,7 @@ app.use('/api/*', async (c, next) => {
   const raw = getCookie(c, cookieName(c))
   if (raw && /^[a-f\d-]{72}$/.test(raw)) {
     const key = await tokenId(raw, c.env.identity ?? 'device')
-    const found = await c.env.db.one<Session>(
+    const found = await c.env.db.one<{ id: string; expires: number }>(
       'SELECT id, expires FROM sessions WHERE id=? AND expires>?',
       key,
       Date.now(),
@@ -106,6 +78,7 @@ app.use(
     onError: (c) => c.json({ error: '文字过长，请缩短后再试。' }, 413),
   }),
 )
+app.route('/api/learning', learning)
 app.get('/api/status', (c) => c.json({ adult: !!c.get('session'), ...providerInfo(c.env) }))
 app.get('/api/profile-key', async (c) => {
   const current = session(c)
@@ -135,7 +108,7 @@ app.post('/api/session', async (c) => {
 app.post('/api/observations', async (c) => {
   session(c)
   const v = contextFields(await object(c))
-  return c.json(observe(v.content, v.interests))
+  return c.json(observe(v.content, v.interests, v.state))
 })
 app.post('/api/coach', async (c) => {
   const s = session(c),
@@ -162,9 +135,10 @@ app.post('/api/coach', async (c) => {
     previous = { source: content(turn.source, 1600), sent: content(turn.sent, 500) }
   }
   const scene = b.scene as Scene
-  const bounded = boundaryAdvice(
-    [fields.content, memory, previous?.source, previous?.sent].filter(Boolean).join('\n'),
+  const priorDecline = [memory, previous?.source, previous?.sent].some(
+    (v) => v && conversationPace(v) === 'declined',
   )
+  const bounded = boundaryAdvice(fields.content, priorDecline ? 'declined' : fields.state)
   if (bounded) return c.json(bounded)
   const state = providerInfo(c.env)
   if (state.mode === 'unavailable') return fail(503, '模型配置不完整，请在服务端核对设置。')

@@ -371,3 +371,318 @@ test('rescheduling preserves the review and rejects stale or partial edits', asy
   assert.ok(unfolded.includes('SUMMARY:' + '一起逛展，'.repeat(11) + '\r\n'))
   assert.ok(!calendar.includes('很放松'))
 })
+
+const emptyProfile = {
+  portrait: false,
+  activityPhoto: false,
+  hasName: false,
+  hasBio: false,
+  hasInterest: false,
+  hasConversationHook: false,
+  outfitPieces: 0,
+  moments: 0,
+}
+const completeProfile = {
+  portrait: true,
+  activityPhoto: true,
+  hasName: true,
+  hasBio: true,
+  hasInterest: true,
+  hasConversationHook: true,
+  outfitPieces: 2,
+  moments: 2,
+}
+
+test('newcomer roadmap moves from missing real material to the current practice, without uploading a profile', async (t) => {
+  const x = setup()
+  t.after(x.close)
+  const path = 'learning/plan',
+    c = await x.accept()
+  const plan = async (profile: unknown) => (await x.req(path, 'POST', { profile }, c)).json()
+  assert.equal((await x.req(path, 'POST', { profile: emptyProfile })).status, 401)
+  for (const profile of [
+    { ...emptyProfile, moments: -1 },
+    { ...emptyProfile, photo: 'abc' },
+    { portrait: true },
+    { ...emptyProfile, outfitPieces: 4 },
+  ])
+    assert.equal((await x.req(path, 'POST', { profile }, c)).status, 422)
+  assert.equal((await plan(emptyProfile)).next.href, '#/profile/photos')
+  assert.equal((await plan({ ...emptyProfile, portrait: true })).next.href, '#/profile/style')
+  assert.equal((await plan({ ...completeProfile, hasName: false })).next.href, '#/profile/bio')
+  assert.equal((await plan({ ...completeProfile, moments: 1 })).next.href, '#/profile/moments')
+  assert.equal((await plan(completeProfile)).next.href, '#/learn/bookshop')
+  await x.req('learning/practice/cooking/start', 'POST', { consent: true }, c)
+  assert.equal((await plan(completeProfile)).next.href, '#/learn/cooking')
+})
+test('personal bio workshop returns an actionable edit grounded in the author’s interest', async (t) => {
+  const x = setup()
+  t.after(x.close)
+  const c = await x.accept()
+  const path = 'learning/bio-review',
+    body = { authorized: true, bio: '喜欢音乐', interests: '音乐', hook: '随便聊' }
+  assert.equal((await x.req(path, 'POST', { ...body, authorized: false }, c)).status, 403)
+  assert.equal((await x.req(path, 'POST', { ...body, bio: '人'.repeat(161) }, c)).status, 422)
+  const answer = await (await x.req(path, 'POST', body, c)).json()
+  assert.match(answer.next, /歌名/)
+  assert.deepEqual(
+    answer.checks.map((item: { found: boolean }) => item.found),
+    [false, false],
+  )
+  const done = await (
+    await x.req(
+      path,
+      'POST',
+      {
+        ...body,
+        bio: '最近反复听《夜航》，尤其喜欢里面的鼓点。',
+        hook: '我愿意推荐通勤时听的歌单。',
+      },
+      c,
+    )
+  ).json()
+  assert.ok(done.checks.every((item: { found: boolean }) => item.found))
+  assert.match(done.next, /访客预览/)
+})
+test('real draft review, clear topic refusal, no reply and declined invitations follow distinct paths', async (t) => {
+  const x = setup(':memory:', {
+    AI_BASE_URL: 'http://127.0.0.1:11434/v1',
+    AI_MODEL: 'model',
+    AI_API_KEY: 'fictional',
+    providerFetch: async () => {
+      throw Error('unexpected model call')
+    },
+  })
+  t.after(x.close)
+  const c = await x.accept(),
+    path = 'learning/review'
+  const body = { authorized: true, source: '对方：周六逛了一家旧书店。', draft: '你好。' }
+  assert.equal((await x.req(path, 'POST', { ...body, authorized: false }, c)).status, 403)
+  assert.equal((await x.req(path, 'POST', { ...body, state: 'bad' }, c)).status, 422)
+  const check = async (draft: string, change = {}) =>
+    (await x.req(path, 'POST', { ...body, draft, ...change }, c)).json()
+  assert.equal((await check('你好。')).outcome, 'revise')
+  assert.match((await check('你好。')).tryNext, /旧书店/)
+  assert.equal((await check('你最喜欢哪家书店？几点出门？')).outcome, 'revise')
+  assert.equal((await check('你必须回复，书店到底在哪儿？')).outcome, 'revise')
+  assert.equal((await check('旧书店里哪本书让你多看了两眼？')).outcome, 'ready')
+  assert.equal((await check('你必须回我', { state: 'silent', source: '' })).outcome, 'pause')
+  for (const [content, replyState, signal] of [
+    ['对方：不要再联系我。', 'open', '停止联系'],
+    ['对方还没回复', 'open', '没有收到'],
+    ['她没回', 'open', '没有收到'],
+    ['', 'silent', '没有收到'],
+    ['', 'noInvite', '婉拒'],
+    ['', 'busy', '不方便'],
+    ['对方：今天不想见面，我想在家休息。', 'open', '婉拒'],
+    ['对方：我先去开会，回头再聊。', 'open', '不方便'],
+  ]) {
+    const r = await x.req('coach', 'POST', { ...input, content, replyState }, c)
+    assert.equal(r.status, 200, content)
+    const v = await r.json()
+    assert.equal(v.mode, 'boundary')
+    assert.ok(v.situation.includes(signal), content)
+  }
+  assert.equal(
+    (await check('我偶尔会煮个鸡蛋。', { source: '对方：你平时会做饭吗？' })).outcome,
+    'ready',
+  )
+  assert.match(
+    (await check('你最喜欢哪种面条？', { source: '对方：你平时会做饭吗？' })).title,
+    /先回答/,
+  )
+  const material = '对方：今天不想继续聊工作。我去书店翻了几本杂志。'
+  const e = await (await x.req('observations', 'POST', { ...input, content: material }, c)).json()
+  assert.equal(e.pause, false)
+  assert.ok(e.leads.some((l: { quote: string }) => l.quote.includes('书店')))
+  const old = await (
+    await x.req(
+      'coach',
+      'POST',
+      { ...input, previous: { source: '对方：请别再联系我。', sent: '明白。' } },
+      c,
+    )
+  ).json()
+  assert.equal(old.pause, true)
+  assert.equal((await x.req('coach', 'POST', { ...input, replyState: 'made-up' }, c)).status, 422)
+})
+test('all five fictional conversations accept teaching examples, preserve revisions, and unlock transfer to real material', async (t) => {
+  const x = setup()
+  t.after(x.close)
+  const c = await x.accept()
+  for (const [id, actions] of Object.entries({
+    bookshop: ['write', 'write', 'end'],
+    cooking: ['write', 'write', 'wait'],
+    brief: ['wait', 'write', 'write'],
+    invite: ['write', 'write', 'write'],
+    space: ['write', 'write', 'end'],
+  })) {
+    const base = 'learning/practice/' + id
+    let v = await (await x.req(base + '/start', 'POST', { consent: true }, c)).json()
+    for (const [i, action] of actions.entries()) {
+      assert.equal(v.step, i + 1)
+      assert.equal(v.track.status, 'active')
+      if (
+        ((id === 'cooking' || id === 'space') && i === 2) ||
+        (id === 'brief' && i === 0) ||
+        (id === 'invite' && i === 1)
+      ) {
+        const draft = id === 'invite' ? '周六下午三点半，美术馆正门见。' : '你怎么不回我？'
+        const again = await (
+          await x.req(
+            base + '/turn',
+            'POST',
+            { action: 'write', draft, command: crypto.randomUUID(), version: v.version },
+            c,
+          )
+        ).json()
+        assert.equal(again.step, v.step)
+        assert.equal(again.last.advanced, false)
+        v = again
+      }
+      if (id === 'invite' && i === 1) {
+        for (const wrong of ['周六15点20分，美术馆正门见。', '周六下午三点，美术馆北门见。']) {
+          const retry = await (
+            await x.req(
+              base + '/turn',
+              'POST',
+              { action: 'write', draft: wrong, version: v.version, command: crypto.randomUUID() },
+              c,
+            )
+          ).json()
+          assert.equal(retry.last.advanced, false)
+          v = retry
+        }
+      }
+      const cmd = {
+        action,
+        ...(action === 'write' ? { draft: v.prompt.example } : {}),
+        version: v.version,
+        command: crypto.randomUUID(),
+      }
+      const response = await x.req(base + '/turn', 'POST', cmd, c)
+      assert.equal(response.status, 200)
+      v = await response.json()
+      assert.equal(v.last.advanced, true, id + ' ' + i + ' ' + v.last.feedback.title)
+      const replay = await (await x.req(base + '/turn', 'POST', cmd, c)).json()
+      assert.deepEqual(replay, v)
+    }
+    assert.equal(v.track.completions, 1)
+    assert.equal(v.recap.length, 3)
+    assert.ok(v.recap.every((r: { complete: boolean }) => r.complete))
+    if (id === 'invite') assert.equal(v.recap[1].revisions, 3)
+    assert.equal(v.track.status, 'complete')
+  }
+  const plan = await (await x.req('learning/plan', 'POST', { profile: completeProfile }, c)).json()
+  assert.equal(plan.next.href, '#/analyze/contact')
+})
+test('practice start, conflicting tabs, reload, restart and erase retain only instructional state', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dechi-practice-'))
+  const file = join(dir, 'workspace.sqlite')
+  let x = setup(file)
+  t.after(() => {
+    x.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const a = await x.accept(),
+    b = await x.accept(),
+    base = 'learning/practice/bookshop'
+  assert.equal((await x.req(base + '/start', 'POST', { consent: false }, a)).status, 403)
+  const start = await (await x.req(base + '/start', 'POST', { consent: true }, a)).json()
+  assert.equal(
+    (await (await x.req(base + '/start', 'POST', { consent: true }, a)).json()).version,
+    start.version,
+  )
+  assert.equal((await (await x.req(base, 'GET', undefined, b)).json()).version, null)
+  const draft = '我逛旧书店也会上楼翻书，楼梯是石头的吗？'
+  const op = { action: 'write', draft, version: start.version, command: crypto.randomUUID() }
+  const responses = await Promise.all([
+    x.req(base + '/turn', 'POST', op, a),
+    x.req(base + '/turn', 'POST', { ...op, command: crypto.randomUUID() }, a),
+  ])
+  assert.deepEqual(responses.map((r) => r.status).sort(), [200, 409])
+  x.close()
+  x = setup(file)
+  let current = await (await x.req(base, 'GET', undefined, a)).json()
+  assert.equal(current.step, 2)
+  assert.match(current.prompt.line, /小时候/)
+  assert.ok(!JSON.stringify(await x.store.many('SELECT * FROM beginner_practice')).includes('楼梯'))
+  assert.equal((await x.req(base, 'DELETE', { version: start.version }, a)).status, 409)
+  assert.equal(
+    (await x.req(base + '/turn', 'POST', { ...op, version: current.version }, b)).status,
+    404,
+  )
+  for (const action of ['write', 'end']) {
+    const body = {
+      action,
+      version: current.version,
+      command: crypto.randomUUID(),
+      ...(action === 'write' ? { draft: current.prompt.example } : {}),
+    }
+    current = await (await x.req(base + '/turn', 'POST', body, a)).json()
+  }
+  assert.equal(current.track.completions, 1)
+  const restart = { command: crypto.randomUUID(), version: current.version }
+  current = await (await x.req(base + '/restart', 'POST', restart, a)).json()
+  assert.equal(current.step, 1)
+  assert.equal(current.track.completions, 1)
+  assert.equal(current.last, null)
+  assert.equal(
+    (await (await x.req(base + '/restart', 'POST', restart, a)).json()).version,
+    current.version,
+  )
+  assert.equal((await x.req(base, 'DELETE', { version: current.version }, a)).status, 200)
+  assert.equal((await (await x.req(base, 'GET', undefined, a)).json()).track.status, 'new')
+  await x.req(base + '/start', 'POST', { consent: true }, a)
+  await x.req('workspace', 'DELETE', undefined, a)
+  assert.equal(await x.store.one('SELECT * FROM beginner_practice'), undefined)
+})
+
+test('a topic change, two different invitations, and polite goodbye keep different meanings', async (t) => {
+  const x = setup()
+  t.after(x.close)
+  const c = await x.accept()
+  const next = '过去的事我不想再提了。对了，你之前说周末去看画展，票买好了吗？'
+  const res = await (await x.req('coach', 'POST', { ...input, content: next }, c)).json()
+  assert.equal(res.pause, false)
+  assert.match(res.situation, /票买好了吗/)
+  assert.ok(res.choices.every((v: { text: string }) => !v.text.includes('买好了')))
+  const repair = await (
+    await x.req(
+      'learning/review',
+      'POST',
+      { authorized: true, source: next, draft: '那你和前任到底为什么分手？' },
+      c,
+    )
+  ).json()
+  assert.equal(repair.outcome, 'revise')
+  assert.match(repair.title, /换的话题/)
+  const date = await (
+    await x.req(
+      'coach',
+      'POST',
+      {
+        ...input,
+        content: '这周五晚上不行，得加班。不过下周六说好的碰头地点是地铁站门口对吧？具体几点来着？',
+      },
+      c,
+    )
+  ).json()
+  assert.equal(date.pause, false)
+  assert.match(date.situation, /几点/)
+  assert.ok(!JSON.stringify(date.choices).includes('周五'))
+  const stop = await (
+    await x.req(
+      'coach',
+      'POST',
+      {
+        ...input,
+        content: '这周日爬山就不去了，以后也别再联系啦，祝你工作顺利！',
+        previous: { source: '周日要不要爬山？', sent: '好啊，我们对个时间。' },
+      },
+      c,
+    )
+  ).json()
+  assert.equal(stop.pause, true)
+  assert.deepEqual(stop.choices, [])
+})

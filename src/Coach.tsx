@@ -22,6 +22,8 @@ import type {
   Scene,
 } from '../shared/domain'
 import { api, copyText, Feedback, Gate, message, PageTitle, useWorkspace } from './ui'
+import type { ReplyState } from '../shared/learning'
+import { OwnDraftReview } from './TextReview'
 import { platforms } from './content'
 const SafeImport = lazy(() => import('./SafeImport'))
 
@@ -172,6 +174,7 @@ function CoachWork({
   const [scene, setScene] = useState<Scene>(
     seed?.scene ?? (start === 'new' ? '初次开场' : '接住话题'),
   )
+  const [replyState, setReplyState] = useState<ReplyState>('open')
   const [previous, setPrevious] = useState<PreviousExchange | null>(null)
   const [usePrevious, setUsePrevious] = useState(false)
   const [text, setText] = useState(
@@ -225,7 +228,7 @@ function CoachWork({
     invalidate(true)
   }
   async function run(kind: 'analyze' | 'coach') {
-    if (!authorized || !text.trim() || busy) return
+    if (!authorized || (!text.trim() && replyState === 'open') || busy) return
     const c = new AbortController()
     current.current = c
     setBusy(kind)
@@ -238,6 +241,7 @@ function CoachWork({
     setInterests(own)
     const input = {
       content: clean,
+      replyState,
       interests: own,
       scene,
       memoryId,
@@ -272,6 +276,18 @@ function CoachWork({
     } finally {
       if (!c.signal.aborted) setBusy('')
     }
+  }
+  function nextRound(sent: string) {
+    setPrevious({ source: redact(text), sent: redact(sent) })
+    setUsePrevious(false)
+    setReplyState('open')
+    setScene('接住话题')
+    setMemoryId('')
+    putText('')
+    requestAnimationFrame(() => {
+      form.current?.focus()
+      form.current?.scrollIntoView({ block: 'center' })
+    })
   }
   const platformName = platforms.find((p) => p.id === platform)?.name
   return (
@@ -400,6 +416,22 @@ function CoachWork({
                 placeholder="例如，我也爱看书，偶尔拍胶片"
               />
             </label>
+            <label className="field">
+              现在的对话状态
+              <select
+                value={replyState}
+                onChange={(e) => {
+                  setReplyState(e.target.value as ReplyState)
+                  invalidate(true)
+                }}
+              >
+                <option value="open">正在交流或准备开场</option>
+                <option value="busy">对方说现在要忙</option>
+                <option value="silent">发出后尚未收到回复</option>
+                <option value="noInvite">对方婉拒这次邀约</option>
+                <option value="declined">对方明确希望停止联系</option>
+              </select>
+            </label>
             {memories.length > 0 && (
               <label className="field">
                 本次引用的背景 <em>选填</em>
@@ -440,7 +472,14 @@ function CoachWork({
               />
               我有权使用这些文字，已核对并移除可识别个人的信息。
             </label>
-            {status?.mode === 'live' && (
+            <OwnDraftReview
+              key={JSON.stringify([text, replyState])}
+              source={text}
+              state={replyState}
+              authorized={authorized}
+              nextRound={nextRound}
+            />
+            {replyState === 'open' && status?.mode === 'live' && (
               <label className="check-line">
                 <input type="checkbox" checked={send} onChange={(e) => setSend(e.target.checked)} />
                 同意本次将这些文字和选中的背景发送至 {status.provider}（{status.model}）。
@@ -451,10 +490,10 @@ function CoachWork({
                 className="button"
                 disabled={
                   !authorized ||
-                  !text.trim() ||
+                  (!text.trim() && replyState === 'open') ||
                   !!busy ||
-                  status?.mode === 'unavailable' ||
-                  (status?.mode === 'live' && !send)
+                  (replyState === 'open' && status?.mode === 'unavailable') ||
+                  (replyState === 'open' && status?.mode === 'live' && !send)
                 }
                 onClick={() => void run('coach')}
               >
@@ -463,7 +502,11 @@ function CoachWork({
                 ) : (
                   <Sparkles size={17} />
                 )}{' '}
-                {busy === 'coach' ? '正在整理…' : '生成三条建议'}
+                {busy === 'coach'
+                  ? '正在整理…'
+                  : replyState === 'open'
+                    ? '生成三条建议'
+                    : '查看这一步怎么做'}
               </button>
               <button
                 className="button secondary"
@@ -474,7 +517,7 @@ function CoachWork({
               </button>
             </div>
           </fieldset>
-          {busy === 'coach' && status?.mode === 'live' && (
+          {busy === 'coach' && replyState === 'open' && status?.mode === 'live' && (
             <div className="pending">
               <p role="status">模型正在生成，请保留这个页面。较大的本机模型可能需要一至两分钟。</p>
               <button
@@ -493,23 +536,7 @@ function CoachWork({
           <Feedback error={error} ok={cancelled ? '已取消本次等待，原文仍在此页。' : ''} />
         </section>
         <div ref={results} tabIndex={-1} className="results">
-          {advice && (
-            <Drafts
-              key={version}
-              data={advice}
-              nextRound={(sent) => {
-                setPrevious({ source: redact(text), sent: redact(sent) })
-                setUsePrevious(false)
-                setScene('接住话题')
-                setMemoryId('')
-                putText('')
-                requestAnimationFrame(() => {
-                  form.current?.focus()
-                  form.current?.scrollIntoView({ block: 'center' })
-                })
-              }}
-            />
-          )}{' '}
+          {advice && <Drafts key={version} data={advice} nextRound={nextRound} />}{' '}
           {observation && <Evidence data={observation} />}
         </div>
       </div>

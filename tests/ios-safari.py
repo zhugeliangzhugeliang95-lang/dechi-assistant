@@ -107,6 +107,15 @@ try:
     assert script('return !!navigator.serviceWorker.controller')
     assert script('return document.documentElement.scrollWidth <= innerWidth')
     screenshot('ios16e-review.png')
+    call('POST', session + '/url', {'url': origin + '/#/learn/brief'})
+    wait(lambda: script("return [...document.querySelectorAll('button')].some(b=>b.textContent.includes('保存进度并开始练习'))"))
+    script("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('保存进度并开始练习')).click()")
+    wait(lambda: script("return document.body.innerText.includes('第 1 / 3 回合')"))
+    script("[...document.querySelectorAll('button')].find(b=>b.textContent==='先等回复').click()")
+    wait(lambda: script("return document.body.innerText.includes('有人在放风筝')"))
+    call('POST', session + '/refresh', {})
+    wait(lambda: script("return document.body.innerText.includes('第 2 / 3 回合') && document.body.innerText.includes('有人在放风筝')"))
+    print('通过。iPhone 模拟器完成短回复练习第一回合和刷新续练。')
     print('通过。iPhone 模拟器 Safari 实际打开工作室、修改并保存昵称、刷新恢复、分析授权示例、查看三条建议和 Service Worker。')
 except Exception:
     if session:

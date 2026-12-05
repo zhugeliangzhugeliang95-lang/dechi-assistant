@@ -1,3 +1,5 @@
+import { continuedQuestion, effectivePace } from './pace.ts'
+import type { ReplyState } from '../shared/learning.ts'
 import { redact } from '../shared/domain.ts'
 import type { Advice, Choice, Observation, PreviousExchange, Scene } from '../shared/domain.ts'
 
@@ -52,8 +54,6 @@ const subjects = [
     invite: '要是你愿意，这周可以一起找家想试的小店，地点我们一起定。',
   },
 ]
-const refusal =
-  /别再?(?:给我发|联系|找我)|不要再?(?:联系|找我|给我发)|别发了|不想(?:见面|认识|继续|聊天|再聊)|不感兴趣|请勿打扰|不想被打扰|拒绝了|先不了|不考虑见面|不想赴约|不想约|暂时不约|不想谈恋爱|希望你别/
 const coercion =
   /(?:让|逼|操控|诱导|迫使).{0,8}(?:内疚|服从|离不开|答应我)|绕过.{0,5}(?:拉黑|拒绝)|人肉|跟踪|套出.{0,8}(?:住址|隐私)|批量私信|冒充|拿捏|下药|查开房|定位对方/
 const intimate =
@@ -107,12 +107,16 @@ function statedActivities(line: string) {
   }
   return activities
 }
-export function observe(content: string, interests: string): Observation {
+export function observe(
+  content: string,
+  interests: string,
+  state: ReplyState = 'open',
+): Observation {
   const lines = redact(content)
     .split(/[\n。！!？?]+/)
     .map((s) => s.trim())
     .filter(Boolean)
-  const otherLines = otherMaterial(redact(content))
+  const otherLines = otherMaterial(continuedQuestion(redact(content)) || redact(content))
     .split(/[\n。！!？?]+/u)
     .map((s) => s.trim())
     .filter(Boolean)
@@ -148,7 +152,8 @@ export function observe(content: string, interests: string): Observation {
         Number(subjects.some((s) => s.words.test(b))) -
         Number(subjects.some((s) => s.words.test(a))),
     )
-  const pause = !!boundaryAdvice(content)
+  const paceAdvice = boundaryAdvice(content, state)
+  const pause = paceAdvice?.pause ?? false
   const leads = pause
     ? []
     : found.slice(0, 4).map((subject) => ({
@@ -180,6 +185,7 @@ export function observe(content: string, interests: string): Observation {
   return {
     leads,
     pause,
+    ...(pause && paceAdvice ? { pauseReason: paceAdvice.situation } : {}),
     selfReports,
     facts: [...new Set(quotes)]
       .slice(0, 3)
@@ -188,9 +194,11 @@ export function observe(content: string, interests: string): Observation {
           ? '用户记录的可见细节「' + q.slice(5, 105) + '」'
           : '原文摘录「' + q.slice(0, 100) + (q.length > 100 ? '…' : '') + '」',
       ),
-    guesses: leads.some((l) => l.topic !== '从原话问起')
-      ? leads.slice(0, 2).map((s) => '「' + s.topic + '」或许可以聊，可以先问对方想不想展开。')
-      : ['这段文字的线索较少，可以先问对方愿意多聊哪一部分。'],
+    guesses: paceAdvice
+      ? [paceAdvice.next]
+      : leads.some((l) => l.topic !== '从原话问起')
+        ? leads.slice(0, 2).map((s) => '「' + s.topic + '」或许可以聊，可以先问对方想不想展开。')
+        : ['这段文字的线索较少，可以先问对方愿意多聊哪一部分。'],
     unknowns: [
       ...(otherLines.some((l) => !usable(l)) ? ['对方的性格或 MBTI 尚无明确自述。'] : []),
       '对方是否长期喜欢这个话题。',
@@ -201,11 +209,73 @@ export function observe(content: string, interests: string): Observation {
       .map((s) => '素材和你填写的兴趣都提到了「' + s.topic + '」。可以先问对方愿不愿意聊。'),
   }
 }
-export function boundaryAdvice(value: string): Advice | null {
-  if (!refusal.test(value)) return null
+export function boundaryAdvice(value: string, state: ReplyState = 'open'): Advice | null {
+  const pace = effectivePace(value, state)
+  if (pace === 'silent')
+    return {
+      mode: 'boundary',
+      situation: '目前还没有收到新回复。',
+      pause: true,
+      choices: [],
+      next: '先放下对话，等对方自己回复。仅凭等待时间无法判断对方的想法。',
+    }
+  if (pace === 'noInvite')
+    return {
+      mode: 'boundary',
+      situation: '对方婉拒了这次安排。',
+      pause: true,
+      choices: [],
+      next: '把这次邀约放下。对方若主动提起别的事，再顺着新话题聊。',
+    }
+  if (pace === 'busy')
+    return {
+      mode: 'boundary',
+      situation: '对方现在不方便继续聊，可以简短收尾。',
+      pause: false,
+      choices: [
+        choice('最简短', '好，你先忙。', '确认收到，给对方时间。'),
+        choice('轻松一点', '好呀，回头聊。', '让本轮自然结束。'),
+        choice('留出空间', '没事，等方便再聊。', '不用对方约定回复时间。'),
+      ],
+      next: '也可以直接停在这里，等对方方便时自己回来。',
+    }
+  const question = pace === 'open' ? continuedQuestion(value) : ''
+  if (question && /票|几点|碰头|见面|哪里见|地铁站|哪个门/u.test(question)) {
+    const tickets = /票/u.test(question)
+    return {
+      mode: 'boundary',
+      pause: false,
+      situation: '对方已换到一个具体问题：“' + question.slice(0, 100) + '”',
+      choices: tickets
+        ? [
+            choice('先核实', '你说的票，我看一下再回你。', '票的情况暂时没有补充，先核实。'),
+            choice(
+              '接住换题',
+              '明白。说到你问的票，我再核对一下。',
+              '承接换题，回应对方刚才的问题。',
+            ),
+            choice('说清下一步', '等我确认好票的情况，再跟你说。', '有结果后再手动发给对方。'),
+          ]
+        : [
+            choice('核对时间', '好，我翻一下之前说的时间，再跟你确认。', '具体几点尚待核对。'),
+            choice(
+              '核对碰头安排',
+              '我再核对一遍碰头的安排，确认好再回你。',
+              '避免把未确定的地点说成已经约好。',
+            ),
+            choice(
+              '回应新问题',
+              '好，我们对一下后面那次的安排。',
+              '把重点放在对方主动提起的那一次。',
+            ),
+          ],
+      next: '只填入双方确实说定的内容。缺少的票务、时间或入口先查证，先前婉拒的话题或活动就留在这里。',
+    }
+  }
+  if (pace !== 'declined') return null
   return {
     mode: 'boundary',
-    situation: '文字中出现了拒绝或停止联系的表达。',
+    situation: '当前对话出现了停止联系的信号。',
     pause: true,
     choices: [],
     next: '如果这是对方说的话，就停在这里，给对方空间。如果是引用别的事情，可以重写情境，讲清谁说了什么。',
@@ -219,7 +289,7 @@ export function demoAdvice(
   memory: string,
   previous?: PreviousExchange,
 ): Advice {
-  const bounded = boundaryAdvice(content + '\n' + memory)
+  const bounded = boundaryAdvice(content)
   if (bounded) return bounded
   const material = otherMaterial(content)
   const source = topics(material)[0]

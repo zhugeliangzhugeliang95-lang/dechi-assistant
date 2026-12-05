@@ -22,6 +22,7 @@ import type { ChatSeed, Status } from '../shared/domain'
 import { api, message, progressKey, WorkspaceContext } from './ui'
 import { NewPeople, Courses, Platform, LessonPage, Missing } from './Catalog'
 import Coach from './Coach'
+import Learning from './Learning'
 import ProfileStudio from './ProfileStudio'
 import Analyze from './Analyze'
 import { clearExpiredProfile, profileStorageKey, releaseDraft } from './ownProfile'
@@ -36,6 +37,7 @@ const nav = [
   { to: 'coach', label: '聊天军师', short: '聊天', icon: MessagesSquare },
   { to: 'dates', label: '约会手记', short: '手记', icon: NotebookPen },
   { to: 'new', label: '平台指南', short: '指南', icon: Compass },
+  { to: 'learn', label: '新手路线', short: '新手', icon: UserRound },
   { to: 'courses', label: '练习课程', short: '课程', icon: BookOpen },
 ]
 function Mark() {
@@ -203,6 +205,7 @@ function App() {
   const routes: Record<string, ReactNode> = {
     '': <ProfileStudio />,
     new: <NewPeople />,
+    learn: <Learning id={sub} />,
     platform: <Platform id={sub} />,
     coach: <Coach start={sub} platform={third} seed={seed} />,
     analyze: (
@@ -324,7 +327,7 @@ function App() {
           </main>
         </div>
         <nav className="bottom-nav" aria-label="手机主导航">
-          {nav.filter((n) => n.to !== 'new').map((n) => renderLink(n, true))}
+          {nav.filter((n) => n.to !== 'new' && n.to !== 'learn').map((n) => renderLink(n, true))}
         </nav>
         <dialog
           className="mobile-dialog"

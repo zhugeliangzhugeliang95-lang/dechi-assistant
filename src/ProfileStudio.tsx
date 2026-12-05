@@ -39,6 +39,7 @@ import {
 import type { DeviceScope, Moment, OwnProfile, ProfileTheme } from './ownProfile'
 import { lookNotes, referenceCases, shooting } from './studioContent'
 import { MomentsPanel } from './MomentsPanel'
+import { BioCheck } from './TextReview'
 import { WritingWorkshop } from './WritingWorkshop'
 import { PhotoReference } from './PhotoReference'
 import { ProfilePreview } from './ProfilePreview'
@@ -532,6 +533,12 @@ function Basics({ p, put }: Props) {
           onChange={(e) => put({ ...p, intention: e.target.value })}
         />
       </label>
+      <BioCheck
+        key={JSON.stringify([p.bio, p.interests, p.intention])}
+        bio={p.bio}
+        interests={p.interests}
+        hook={p.intention}
+      />
     </>
   )
 }
@@ -658,6 +665,9 @@ function Workbench({ first, locked }: { first: number; locked: boolean }) {
         <div>
           <h1>我的形象工作室</h1>
           <p>先整理自己的照片、简介和朋友圈，再从对方的一句原话开始聊天。</p>
+          <a className="text-link" href="#/learn">
+            第一次用？按新手路线开始 <ArrowRight size={14} />
+          </a>
         </div>
         <div className="studio-save">
           <small>

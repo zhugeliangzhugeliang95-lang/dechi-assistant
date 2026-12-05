@@ -14,6 +14,7 @@ export interface Observation {
   common: string[]
   leads: { topic: string; quote: string; shared: boolean }[]
   pause: boolean
+  pauseReason?: string
   selfReports: { label: string; quote: string }[]
 }
 export interface ChatSeed {

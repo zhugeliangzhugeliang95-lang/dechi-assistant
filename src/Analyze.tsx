@@ -298,7 +298,7 @@ function AnalysisForm({ onChat, initial }: { onChat: (v: ChatSeed) => void; init
                 选一句作为聊天起点
               </h2>
               {result.pause ? (
-                <p>这段内容出现了拒绝或停止联系的表达，给对方留出空间。</p>
+                <p>{result.pauseReason || '这一轮先给对方留出空间。'}</p>
               ) : result.leads.length ? (
                 <>
                   <div className="lead-options">
