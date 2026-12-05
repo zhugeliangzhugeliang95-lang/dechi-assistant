@@ -95,7 +95,7 @@ export async function exportProfile(profile: OwnProfile, mode: ViewMode) {
   )
   downloadFile(blob, mode === '朋友圈' ? '我的朋友圈编排.png' : '我的社交主页.png')
 }
-function downloadFile(blob: Blob, name: string) {
+export function downloadFile(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob),
     link = document.createElement('a')
   link.href = url

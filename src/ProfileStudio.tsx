@@ -1,14 +1,11 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
   Aperture,
-  ArrowDown,
   ArrowLeftRight,
   ArrowRight,
-  ArrowUp,
   ArrowUpRight,
   BookOpen,
   Camera,
-  Check,
   CheckCheck,
   ChevronRight,
   ClipboardCopy,
@@ -16,14 +13,12 @@ import {
   Eye,
   Frame,
   Images,
-  MessageCircle,
   Pencil,
   Plus,
   Save,
   ScanFace,
   Shirt,
   Sparkles,
-  Trash2,
   UserRound,
 } from 'lucide-react'
 import { decodePhoto } from './photoFiles'
@@ -32,7 +27,6 @@ import {
   blankProfile,
   energies,
   interestList,
-  momentPhotos,
   loadProfile,
   holdDraft,
   resumeDraft,
@@ -43,7 +37,9 @@ import {
   themes,
 } from './ownProfile'
 import type { DeviceScope, Moment, OwnProfile, ProfileTheme } from './ownProfile'
-import { lookNotes, postKinds, referenceCases, shooting } from './studioContent'
+import { lookNotes, referenceCases, shooting } from './studioContent'
+import { MomentsPanel } from './MomentsPanel'
+import { WritingWorkshop } from './WritingWorkshop'
 import { PhotoReference } from './PhotoReference'
 import { ProfilePreview } from './ProfilePreview'
 import type { ViewMode } from './ProfilePreview'
@@ -120,14 +116,22 @@ function ModeTabs({ value, change }: { value: ViewMode; change: (x: ViewMode) =>
     </div>
   )
 }
+function updatePictureRefs(
+  p: OwnProfile,
+  change: (pictures: Moment['pictures']) => Moment['pictures'],
+) {
+  const revise = (m: Moment) => ({ ...m, pictures: change(m.pictures) })
+  return { moments: p.moments.map(revise), composing: p.composing && revise(p.composing) }
+}
 function stripDraft(p: OwnProfile, i: number) {
   const photos = [...p.photos]
   photos[i] = ''
-  return {
-    ...p,
-    photos,
-    moments: p.moments.map((m) => ({ ...m, images: m.images.filter((x) => x !== i) })),
-  }
+  const revised = updatePictureRefs(p, (pictures) => pictures.filter((pic) => pic !== i))
+  const moments = revised.moments.filter((m) => m.body.trim() || m.pictures.length)
+  const draft = revised.composing
+  const composing =
+    draft?.id && !moments.some((m) => m.id === draft.id) ? { ...draft, id: '' } : draft
+  return { ...p, photos, moments, composing }
 }
 function swapPhotos(p: OwnProfile, a: number, b: number) {
   const photos = [...p.photos]
@@ -137,7 +141,9 @@ function swapPhotos(p: OwnProfile, a: number, b: number) {
     ...p,
     photos,
     cover: moved(p.cover),
-    moments: p.moments.map((m) => ({ ...m, images: m.images.map(moved) })),
+    ...updatePictureRefs(p, (pictures) =>
+      pictures.map((x) => (typeof x === 'number' ? moved(x) : x)),
+    ),
   }
 }
 type Props = { p: OwnProfile; put: (p: OwnProfile) => void }
@@ -303,6 +309,11 @@ function Album({ p, put }: { p: OwnProfile; put: (p: OwnProfile) => void }) {
           用 Photofeeler 获取真人反馈 <ArrowUpRight size={14} />
         </a>
       </div>
+      {slot !== null && p.moments.some((m) => m.pictures.includes(slot)) && (
+        <p className="export-hint">
+          移除这张会同时移除动态里对它的引用。只含这一张图的纯照片动态也会移除。
+        </p>
+      )}
       {slot !== null && p.photos[slot] && (
         <a className="text-link" href={p.photos[slot]} download={'候选照片-' + (slot + 1) + '.jpg'}>
           下载这张候选照片
@@ -471,248 +482,6 @@ function StylePanel({ p, put }: Props) {
     </>
   )
 }
-function MomentsPanel({ p, put }: Props) {
-  const [edit, setEdit] = useState<string | null>(null),
-    [kind, setKind] = useState(postKinds[0]),
-    [body, setBody] = useState(''),
-    [images, setImages] = useState<number[]>([]),
-    [attachments, setAttachments] = useState<string[]>([]),
-    [reading, setReading] = useState(false),
-    [fileError, setFileError] = useState(''),
-    [note, setNote] = useState('')
-  const clear = () => {
-    serial.current++
-    setReading(false)
-    setEdit(null)
-    setBody('')
-    setImages([])
-    setAttachments([])
-    setFileError('')
-    setKind(postKinds[0])
-  }
-  const serial = useRef(0)
-  useEffect(
-    () => () => {
-      serial.current++
-    },
-    [],
-  )
-  function move(i: number, dir: number) {
-    const list = [...p.moments]
-    ;[list[i], list[i + dir]] = [list[i + dir], list[i]]
-    put({ ...p, moments: list })
-  }
-  function apply() {
-    const row: Moment = {
-      id: edit || crypto.randomUUID(),
-      kind,
-      body: body.trim(),
-      images,
-      attachments,
-    }
-    put({
-      ...p,
-      moments: edit ? p.moments.map((m) => (m.id === edit ? row : m)) : [...p.moments, row],
-    })
-    clear()
-    setNote('已放入朋友圈编排。')
-  }
-  return (
-    <>
-      <div className="section-heading">
-        <div>
-          <h2>把几条朋友圈连起来看</h2>
-          <p>每条都用自己的经历，选配图后可以调整整组顺序。</p>
-        </div>
-        <span>{p.moments.length} / 12</span>
-      </div>
-      <div className="moment-list">
-        {p.moments.map((m, i) => (
-          <div className="moment-row" key={m.id}>
-            {momentPhotos(p, m).length > 0 ? (
-              <img alt="" src={momentPhotos(p, m)[0]} />
-            ) : (
-              <span className="moment-mark">
-                <MessageCircle />
-              </span>
-            )}
-            <div>
-              <small>{m.kind}</small>
-              <p>{m.body}</p>
-              <div className="minor-actions">
-                <button
-                  aria-label={'复制动态' + (i + 1) + '配文'}
-                  onClick={async () => {
-                    try {
-                      await copyText(m.body)
-                      setNote('这条动态的配文已复制。')
-                    } catch (e) {
-                      setNote(message(e))
-                    }
-                  }}
-                >
-                  <ClipboardCopy size={14} />
-                  复制配文
-                </button>
-                <button
-                  aria-label={'编辑动态' + (i + 1)}
-                  onClick={() => {
-                    setEdit(m.id)
-                    setKind(m.kind)
-                    setBody(m.body)
-                    serial.current++
-                    setReading(false)
-                    setAttachments(m.attachments || [])
-                    setFileError('')
-                    setImages(m.images)
-                    setNote('')
-                  }}
-                >
-                  编辑
-                </button>
-                <button
-                  aria-label={'上移动动态' + (i + 1)}
-                  disabled={i === 0}
-                  onClick={() => move(i, -1)}
-                >
-                  <ArrowUp size={14} />
-                </button>
-                <button
-                  aria-label={'下移动动态' + (i + 1)}
-                  disabled={i === p.moments.length - 1}
-                  onClick={() => move(i, 1)}
-                >
-                  <ArrowDown size={14} />
-                </button>
-                <button
-                  aria-label={'移除动态' + (i + 1)}
-                  onClick={() => {
-                    put({ ...p, moments: p.moments.filter((x) => x.id !== m.id) })
-                    if (edit === m.id) clear()
-                  }}
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-      <div className="post-compose">
-        <h3>{edit ? '编辑这条动态' : '新建一条动态'}</h3>
-        <label className="field">
-          内容类型
-          <select aria-label="内容类型" value={kind} onChange={(e) => setKind(e.target.value)}>
-            {postKinds.map((x) => (
-              <option key={x}>{x}</option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          这次发生了什么
-          <textarea
-            rows={3}
-            value={body}
-            maxLength={240}
-            onChange={(e) => {
-              setBody(e.target.value)
-              setNote('')
-            }}
-            placeholder="写一个你真的看到、做了或想留下的细节。"
-          />
-        </label>
-        <label className="button secondary file-button moment-upload">
-          <Images size={16} />
-          {reading ? '正在准备配图…' : '从相册添加本条配图'}
-          <input
-            aria-label="从相册添加本条配图"
-            type="file"
-            multiple
-            accept="image/png,image/jpeg"
-            disabled={reading || images.length + attachments.length >= 9}
-            onChange={async (e) => {
-              const files = Array.from(e.currentTarget.files || [])
-              e.currentTarget.value = ''
-              if (!files.length) return
-              const sequence = ++serial.current,
-                slots = 9 - images.length - attachments.length
-              const added: string[] = [],
-                errors: string[] = []
-              setReading(true)
-              setFileError('')
-              setNote('')
-              for (const f of files.slice(0, slots)) {
-                try {
-                  added.push(await decodePhoto(f))
-                } catch (err) {
-                  errors.push(message(err))
-                }
-                if (sequence !== serial.current) return
-              }
-              setAttachments((prev) => [...prev, ...added])
-              setFileError(errors[0] || '')
-              setNote(files.length > slots ? '这条动态最多配九张，已放入可用的位置。' : '')
-              setReading(false)
-            }}
-          />
-        </label>
-        {attachments.length > 0 && (
-          <div className="attach-grid">
-            {attachments.map((src, i) => (
-              <button
-                type="button"
-                key={i}
-                aria-label={'移除本条实拍' + (i + 1)}
-                onClick={() => setAttachments(attachments.filter((_, n) => n !== i))}
-              >
-                <img src={src} alt={'本条实拍 ' + (i + 1)} />
-                <Trash2 size={13} />
-              </button>
-            ))}
-          </div>
-        )}
-        {p.photos.some(Boolean) && <p className="export-hint">也可以选用主页照片</p>}
-        {p.photos.some(Boolean) && (
-          <div className="attach-grid">
-            {p.photos.map(
-              (s, i) =>
-                s && (
-                  <button
-                    key={i}
-                    aria-pressed={images.includes(i)}
-                    disabled={
-                      reading || (!images.includes(i) && images.length + attachments.length >= 9)
-                    }
-                    aria-label={'配图' + (i + 1)}
-                    onClick={() =>
-                      setImages(images.includes(i) ? images.filter((n) => n !== i) : [...images, i])
-                    }
-                  >
-                    <img src={s} alt="" />
-                    {images.includes(i) && <Check size={16} />}
-                  </button>
-                ),
-            )}
-          </div>
-        )}
-        <button
-          className="button"
-          disabled={reading || !body.trim() || (!edit && p.moments.length >= 12)}
-          onClick={apply}
-        >
-          <Plus size={16} />
-          {edit ? '更新这条动态' : '加入朋友圈编排'}
-        </button>
-        {edit && (
-          <button className="text-link" onClick={clear}>
-            取消编辑
-          </button>
-        )}
-        <Feedback ok={note} error={fileError} />
-      </div>
-    </>
-  )
-}
 function Basics({ p, put }: Props) {
   return (
     <>
@@ -733,6 +502,7 @@ function Basics({ p, put }: Props) {
           onChange={(e) => put({ ...p, name: e.target.value })}
         />
       </label>
+      <WritingWorkshop mode="bio" value={p.bio} apply={(bio) => put({ ...p, bio })} />
       <label className="field">
         一句真实的介绍
         <textarea
@@ -770,14 +540,18 @@ function workChecks(p: OwnProfile) {
     { label: '昵称与简介', done: !!(p.name.trim() && p.bio.trim()), step: 1 },
     { label: '近期本人首图', done: !!p.photos[0], step: 0 },
     { label: '一项真实兴趣', done: !!interestList(p.interests).length, step: 1 },
-    { label: '一套自己的穿搭', done: p.wardrobe.filter(Boolean).length >= 2, step: 2 },
+    {
+      label: '一套自己的穿搭',
+      done: p.wardrobe.filter((label, i) => label.trim() || p.wardrobePhotos[i]).length >= 2,
+      step: 2,
+    },
     { label: '两条以上生活动态', done: p.moments.length >= 2, step: 3 },
   ]
 }
 function Workbench({ first, locked }: { first: number; locked: boolean }) {
   const [p, setP] = useState<OwnProfile>(blankProfile),
     [step, setStep] = useState(first),
-    [mode, setMode] = useState<ViewMode>('社交主页')
+    [mode, setMode] = useState<ViewMode>(first === 3 ? '朋友圈' : '社交主页')
   const [scope, setScope] = useState<DeviceScope | null>(null),
     [rev, setRev] = useState<string | null>(null),
     [hydrated, setHydrated] = useState(false),
@@ -909,6 +683,12 @@ function Workbench({ first, locked }: { first: number; locked: boolean }) {
         <div id="studio-access">
           <Gate compact>{null}</Gate>
         </div>
+      )}
+      {p.composing && step !== 3 && (
+        <button className="resume-post text-link" onClick={() => select(3)}>
+          <Pencil size={15} />
+          继续未完成的朋友圈草稿 <ArrowRight size={15} />
+        </button>
       )}
       <nav className="studio-stages" aria-label="个人形象步骤">
         {sections.map((s, i) => (
@@ -1059,7 +839,7 @@ function Workbench({ first, locked }: { first: number; locked: boolean }) {
                   <button
                     className="text-link"
                     onClick={() => {
-                      setMobilePreview((v) => !v)
+                      setMobilePreview(true)
                       requestAnimationFrame(() =>
                         document.querySelector('.studio-peek')?.scrollIntoView({ block: 'start' }),
                       )
@@ -1091,7 +871,11 @@ function Workbench({ first, locked }: { first: number; locked: boolean }) {
                 </span>
                 <ModeTabs value={mode} change={setMode} />
               </div>
-              <ProfilePreview profile={p} mode={mode} />
+              <ProfilePreview
+                profile={p}
+                mode={mode}
+                draft={step === 3 ? p.composing : undefined}
+              />
               {step === 0 && !p.photos.some(Boolean) && (
                 <button className="text-link" onClick={() => setMobilePreview(false)}>
                   回到拍摄参考

@@ -113,6 +113,11 @@ try {
   await button('分析这份资料').click()
   await analysisResult.waitFor()
   assert.equal(await selfReport.isChecked(), false, '每次分析应重新选择自述')
+  await page.getByText('留到下次聊', { exact: true }).click()
+  assert.equal(await button('保存这句话题').isEnabled(), false)
+  await check(/我已获准保存这句/).check()
+  await button('保存这句话题').click()
+  await page.getByText('这句已存入「已存话题」。').waitFor()
   await selfReport.check()
   await page.screenshot({ path: output + '/analysis.png' })
   await button('从这句准备回复').click()
@@ -120,6 +125,17 @@ try {
   const seed = await page.getByLabel('对话或主页文字').inputValue()
   assert.ok(seed.includes('书店') && seed.includes('INFP') && !seed.includes('咖啡'))
   assert.equal(await check(/我有权使用这些文字/).isChecked(), false)
+  await go('analyze/saved')
+  await page.reload()
+  await button('用这句准备回复').click()
+  assert.equal(await page.getByLabel('对话或主页文字').inputValue(), '对方：周末去了书店')
+  assert.equal(await check(/我有权使用这些文字/).isChecked(), false)
+  await go('coach')
+  assert.equal(await page.getByLabel('对话或主页文字').inputValue(), '')
+  await go('analyze/saved')
+  await button('删除话题').click()
+  await button('确认删除话题').click()
+  await page.getByRole('heading', { name: '还没有保存的话题' }).waitFor()
   await go('coach/contact')
   await button('填入虚构示例').click()
   await desktop.setOffline(true)
@@ -148,10 +164,20 @@ try {
   await page.getByText('接下来填入对方的新回复').waitFor()
   await page.getByLabel('对话或主页文字').fill('我喜欢靠窗的角落。')
   await check(/我有权使用这些文字/).check()
+  assert.equal(await check(/这次生成时引用上一轮/).isChecked(), false)
+  const isolated = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/coach')
+  await button('生成三条建议').click()
+  assert.equal((await isolated).postDataJSON().previous, undefined)
+  await page.getByRole('heading', { name: '三种回复思路' }).waitFor()
+  await check(/这次生成时引用上一轮/).check()
+  assert.equal(await check(/我有权使用这些文字/).isChecked(), false)
+  await check(/我有权使用这些文字/).check()
   const roundBody = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/coach')
   await button('生成三条建议').click()
   const next = (await roundBody).postDataJSON()
-  assert.ok(next.content.includes('我：想听听') && next.content.includes('对方：我喜欢靠窗'))
+  assert.equal(next.content, '我喜欢靠窗的角落。')
+  assert.equal(next.previous.sent, '想听听你最喜欢书店里的哪个角落。')
+  assert.ok(next.previous.source.includes('书店'))
   await page.getByRole('heading', { name: '三种回复思路' }).waitFor()
   console.log('通过：两条首页路径、七个平台、成年确认、四类线索、三种草稿与手动复制。')
 
@@ -252,6 +278,14 @@ try {
   await button('关闭').click()
   await stage(/自我介绍/).click()
   await page.getByLabel('昵称', { exact: true }).fill('排版示例')
+  await page.getByText('用真实经历写简介', { exact: true }).click()
+  await page.getByLabel('我平时在做什么').fill('周六练手冲')
+  await page.getByLabel('一个只有我会提到的细节').fill('最喜欢闻刚磨开的豆子')
+  await button('先讲细节').click()
+  await button('采用这版简介').click()
+  assert.match(await page.getByLabel('一句真实的介绍').inputValue(), /^最喜欢闻/)
+  await button('撤销这次替换').click()
+  assert.equal(await page.getByLabel('一句真实的介绍').inputValue(), '')
   await page.getByLabel('一句真实的介绍').fill('用实拍作品练习构图，记录日常值得拍下来的瞬间。')
   await page.getByLabel('我的真实兴趣').fill('摄影、手冲')
   await page.getByLabel('别人可以从哪件事跟我聊').fill('最近哪一张照片，让你想多看一眼？')
@@ -263,12 +297,47 @@ try {
   await page.getByRole('img', { name: '上衣的实拍' }).waitFor()
   await page.getByText('蓝色衬衫 ＋ 米色长裤').waitFor()
   await stage(/朋友圈编排/).click()
+  await page.getByText('从一个细节写配文', { exact: true }).click()
+  await page.getByLabel('当天发生了什么').fill('在街角拍咖啡摊')
+  await page.getByLabel('最想留下的细节').fill('蒸汽在侧光里显出来')
+  await button('采用这版配文').click()
+  assert.equal(
+    await page.getByLabel('这次发生了什么').inputValue(),
+    '在街角拍咖啡摊。蒸汽在侧光里显出来。',
+  )
+  await button('撤销这次替换').click()
   await page
     .getByLabel('这次发生了什么')
     .fill('这组拍摄练习，把走路时的衣服和路上遇见的手冲摊放在一起。')
   await page.getByLabel('从相册添加本条配图').setInputFiles('public/reference/coffee.jpg')
   await page.getByRole('img', { name: '本条实拍 1' }).waitFor()
   await button('配图1').click()
+  const initialPicture = await page.getByRole('img', { name: '本条实拍 1' }).getAttribute('src')
+  await button('前移配图2').click()
+  assert.equal(
+    await page.getByRole('img', { name: '本条实拍 2' }).getAttribute('src'),
+    initialPicture,
+  )
+  await stage(/穿搭与发型/).click()
+  await button('继续未完成的朋友圈草稿').click()
+  await button('保存到本机').click()
+  await page.getByText(/已保存到这个浏览器/).waitFor()
+  await page.reload()
+  await button('继续未完成的朋友圈草稿').click()
+  assert.equal(
+    await page.getByRole('img', { name: '本条实拍 2' }).getAttribute('src'),
+    initialPicture,
+  )
+  assert.match(await page.getByLabel('这次发生了什么').inputValue(), /手冲摊/)
+  await page.getByText('草稿预览', { exact: true }).waitFor()
+  assert.deepEqual(
+    await page.locator('.personal-feed img').evaluateAll((imgs) => imgs.map((img) => img.src)),
+    await page
+      .locator('.picture-sequence li img')
+      .evaluateAll((imgs) => imgs.map((img) => img.src)),
+  )
+  await page.locator('.picture-sequence').scrollIntoViewIfNeeded()
+  await page.screenshot({ path: output + '/moment-order-desktop.png' })
   await button('加入朋友圈编排').click()
   await page.getByLabel('内容类型').selectOption('兴趣过程')
   await page.getByLabel('这次发生了什么').fill('热气被侧光照到的时候，冲咖啡这件小事也有了形状。')
@@ -310,8 +379,62 @@ try {
     parts['朋友圈/02/配图-2.jpg'],
     'a post can include its own photo outside the profile album',
   )
+  assert.deepEqual(parts['朋友圈/02/配图-1.jpg'], parts['个人主页/01-清晰正脸.jpg'])
+  assert.deepEqual(
+    Buffer.from(parts['朋友圈/02/配图-2.jpg']),
+    Buffer.from(initialPicture.split(',')[1], 'base64'),
+  )
   await page.screenshot({ path: output + '/studio-review.png' })
   await audit(page, 'profile review')
+
+  // Mix references and independent photos in both a finished post and an unpublished draft.
+  await stage(/朋友圈编排/).click()
+  await button('编辑动态2').click()
+  const firstAlbumPhoto = await page.getByRole('img', { name: '本条实拍 1' }).getAttribute('src')
+  await button('配图2').click()
+  await button('更新这条动态').click()
+  await page.getByLabel('这次发生了什么').fill('未发布草稿的专用标记')
+  await button('配图2').click()
+  await button('配图1').click()
+  await page.getByLabel('从相册添加本条配图').setInputFiles(fixture)
+  const draftOnlyPhoto = await page.getByRole('img', { name: '本条实拍 3' }).getAttribute('src')
+  await stage(/选片与修图/).click()
+  await button('编辑清晰正脸照片').click()
+  await button('后移一位').click()
+  await button('关闭').click()
+  await button('编辑清晰正脸照片').click()
+  await button('移除这张').click()
+  await stage(/朋友圈编排/).click()
+  const ordered = await page
+    .locator('.picture-sequence li img')
+    .evaluateAll((imgs) => imgs.map((img) => img.src))
+  assert.deepEqual(ordered, [firstAlbumPhoto, draftOnlyPhoto])
+  await stage(/对外预览/).click()
+  const finishedOnly = page.waitForEvent('download')
+  await button('导出发布素材包').click()
+  const listed = unzipSync(await readFile(await (await finishedOnly).path()))
+  assert.deepEqual(
+    Buffer.from(listed['朋友圈/02/配图-1.jpg']),
+    Buffer.from(firstAlbumPhoto.split(',')[1], 'base64'),
+  )
+  assert.deepEqual(
+    Buffer.from(listed['朋友圈/02/配图-2.jpg']),
+    Buffer.from(initialPicture.split(',')[1], 'base64'),
+  )
+  assert.ok(!listed['朋友圈/02/配图-3.jpg'])
+  assert.ok(!Object.keys(listed).some((k) => k.startsWith('朋友圈/03/')))
+  assert.ok(
+    !Object.entries(listed).some(
+      ([k, v]) => k.endsWith('.txt') && strFromU8(v).includes('未发布草稿的专用标记'),
+    ),
+  )
+  assert.ok(
+    !Object.values(listed).some((v) =>
+      Buffer.from(v).equals(Buffer.from(draftOnlyPhoto.split(',')[1], 'base64')),
+    ),
+  )
+  await button('保存到本机').click()
+  await page.getByText(/已保存到这个浏览器/).waitFor()
   await go('analyze/contact')
   await button('从我保存的主页带入兴趣').click()
   await page.getByText('已引用自己主页里的兴趣，可在上方修改。').waitFor()
@@ -361,6 +484,20 @@ try {
   await button('保存我的复盘').click()
   await page.reload()
   await page.getByText('我很喜欢一起聊颜色的那一刻。', { exact: true }).waitFor()
+  await button('修改时间地点').click()
+  const editPlan = page.locator('.entry form')
+  assert.equal(await editPlan.getByLabel('当地日期与时间').inputValue(), '2027-01-09T14:30')
+  await editPlan.getByLabel('当地日期与时间').fill('2027-01-10T15:30')
+  await editPlan.getByLabel('公共地点').fill('美术馆北门')
+  await check(/双方已确认这次变动/).check()
+  await button('保存变动').click()
+  await page.locator('.entry-meta').getByText('美术馆北门').waitFor()
+  await page.getByText('我很喜欢一起聊颜色的那一刻。', { exact: true }).waitFor()
+  const ics = page.waitForEvent('download')
+  await button('导出到日历').click()
+  const event = await readFile(await (await ics).path(), 'utf8')
+  assert.ok(event.includes('DTSTART:20270110T073000Z') && event.includes('LOCATION:美术馆北门'))
+  assert.ok(!event.includes('一起聊颜色'))
   await go('settings')
   await page.locator('.memory-row').getByRole('button', { name: '删除', exact: true }).click()
   await button('确认删除').click()
@@ -462,6 +599,57 @@ try {
       await m.screenshot({ path: output + '/mobile-studio.png' })
       assert.ok(await m.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       await audit(m, 'mobile photo workspace')
+      await m.goto(origin + '/#/profile/moments')
+      await m
+        .getByLabel('从相册添加本条配图')
+        .setInputFiles(['public/reference/street.jpg', 'public/reference/coffee.jpg'])
+      const controls = m.locator('.picture-sequence')
+      await controls.getByRole('img', { name: '本条实拍 2' }).waitFor()
+      await controls.getByRole('button', { name: '前移配图2' }).click()
+      await controls.scrollIntoViewIfNeeded()
+      await m.screenshot({ path: output + '/moment-order-mobile.png' })
+      assert.ok(await m.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      await audit(m, 'mobile photo order')
+      await m.getByRole('button', { name: '加入朋友圈编排' }).click()
+      await m.getByText('照片动态', { exact: true }).waitFor()
+      await m.getByRole('button', { name: '保存到本机' }).click()
+      await m.getByText(/已保存到这个浏览器/).waitFor()
+      // Recreate the previous release's IndexedDB representation in this disposable browser.
+      await m.evaluate(
+        () =>
+          new Promise((resolve, reject) => {
+            const opening = indexedDB.open('dechi-personal-studio')
+            opening.onerror = () => reject(opening.error)
+            opening.onsuccess = () => {
+              const db = opening.result,
+                tx = db.transaction('profiles', 'readwrite')
+              const records = tx.objectStore('profiles'),
+                reading = records.get('active')
+              reading.onsuccess = () => {
+                const old = reading.result,
+                  [moment] = old.profile.moments
+                moment.images = []
+                moment.attachments = moment.pictures
+                delete moment.pictures
+                records.put(old, 'active')
+              }
+              tx.oncomplete = () => {
+                db.close()
+                resolve()
+              }
+              tx.onerror = () => reject(tx.error)
+            }
+          }),
+      )
+      await m.reload()
+      await m.getByRole('button', { name: '编辑动态1', exact: true }).click()
+      assert.equal(await controls.locator('li').count(), 2)
+      await m.getByLabel('这次发生了什么').fill('旧草稿继续写')
+      await m.getByRole('button', { name: '更新这条动态' }).click()
+      await m.getByRole('button', { name: '保存到本机' }).click()
+      await m.getByText(/已保存到这个浏览器/).waitFor()
+      await m.reload()
+      await m.locator('.moment-row').getByText('旧草稿继续写').waitFor()
     }
     await mobile.close()
   }

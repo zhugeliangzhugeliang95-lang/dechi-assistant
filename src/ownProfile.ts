@@ -20,8 +20,7 @@ export interface Moment {
   id: string
   kind: string
   body: string
-  images: number[]
-  attachments?: string[]
+  pictures: (number | string)[]
 }
 export interface OwnProfile {
   name: string
@@ -35,6 +34,7 @@ export interface OwnProfile {
   wardrobe: string[]
   cover: number
   moments: Moment[]
+  composing?: Moment
   theme: ProfileTheme
   photos: string[]
 }
@@ -73,7 +73,34 @@ export function interestList(text: string) {
     .slice(0, 6)
 }
 export function momentPhotos(p: OwnProfile, m: Moment) {
-  return [...m.images.map((i) => p.photos[i]).filter(Boolean), ...(m.attachments || [])]
+  return m.pictures
+    .map((picture) => (typeof picture === 'number' ? p.photos[picture] : picture))
+    .filter(Boolean)
+}
+// Older drafts stored album references and extra photos in separate arrays.
+function readMoment(value: unknown): Moment {
+  const m = value as Record<string, unknown> | null
+  const pictures =
+    m?.pictures ??
+    (Array.isArray(m?.images) && (m.attachments === undefined || Array.isArray(m.attachments))
+      ? [...m.images, ...(m.attachments ?? [])]
+      : null)
+  if (
+    !m ||
+    typeof m.id !== 'string' ||
+    typeof m.kind !== 'string' ||
+    typeof m.body !== 'string' ||
+    !Array.isArray(pictures) ||
+    pictures.length > 9 ||
+    !pictures.every(
+      (picture) =>
+        (Number.isInteger(picture) && picture >= 0 && picture < photoRoles.length) ||
+        (typeof picture === 'string' && picture.startsWith('data:image/jpeg;base64,')),
+    )
+  ) {
+    throw Error('无法读取这条朋友圈草稿。')
+  }
+  return { id: m.id, kind: m.kind, body: m.body, pictures }
 }
 function checkRecord(v: SavedDraft | null | undefined): SavedDraft | null {
   if (!v || !Number.isFinite(v.expires) || v.expires <= Date.now()) return null
@@ -103,25 +130,18 @@ function checkRecord(v: SavedDraft | null | undefined): SavedDraft | null {
     p.cover < 0 ||
     p.cover >= p.photos.length ||
     !Array.isArray(p.moments) ||
-    p.moments.length > 12 ||
-    !p.moments.every(
-      (m) =>
-        typeof m.id === 'string' &&
-        typeof m.kind === 'string' &&
-        typeof m.body === 'string' &&
-        (m.attachments === undefined ||
-          (Array.isArray(m.attachments) &&
-            m.attachments.length <= 9 &&
-            m.attachments.every(
-              (v) => typeof v === 'string' && v.startsWith('data:image/jpeg;base64,'),
-            ))) &&
-        Array.isArray(m.images) &&
-        m.images.every((k) => Number.isInteger(k) && k >= 0 && k < p.photos.length),
-    )
+    p.moments.length > 12
   ) {
     throw Error('这台浏览器里的主页草稿无法读取。可以在隐私与设置中清除工作区。')
   }
-  return v
+  return {
+    ...v,
+    profile: {
+      ...p,
+      moments: p.moments.map(readMoment),
+      composing: p.composing ? readMoment(p.composing) : undefined,
+    },
+  }
 }
 function legacyDraft() {
   const raw = localStorage.getItem(profileStorageKey)

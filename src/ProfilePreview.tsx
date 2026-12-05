@@ -1,19 +1,25 @@
 import { Camera, Image as ImageIcon, MessageCircle, UserRound } from 'lucide-react'
 import { interestList, momentPhotos } from './ownProfile'
-import type { OwnProfile } from './ownProfile'
+import type { Moment, OwnProfile } from './ownProfile'
 
 export type ViewMode = '朋友圈' | '社交主页'
 export function ProfilePreview({
   profile: p,
   mode,
   sample = false,
+  draft,
 }: {
   profile: OwnProfile
   mode: ViewMode
   sample?: boolean
+  draft?: Moment
 }) {
   const cover = p.photos[p.cover] || p.photos.find(Boolean),
     avatar = p.photos[0]
+  let feed = p.moments
+  if (draft && (draft.body.trim() || draft.pictures.length)) {
+    feed = draft.id ? feed.map((m) => (m.id === draft.id ? draft : m)) : [...feed, draft]
+  }
   return (
     <article
       className={'personal-preview theme-' + p.theme}
@@ -54,12 +60,15 @@ export function ProfilePreview({
         </div>
       ) : (
         <div className="personal-feed">
-          {p.moments.length ? (
-            p.moments.map((m) => (
+          {feed.length ? (
+            feed.map((m) => (
               <section key={m.id}>
                 <span className="feed-marker" />
                 <div>
-                  <small>{m.kind}</small>
+                  <small>
+                    {m.kind}
+                    {m === draft && <b className="draft-mark">草稿预览</b>}
+                  </small>
                   <p>{m.body}</p>
                   <div className={'feed-images count-' + momentPhotos(p, m).length}>
                     {momentPhotos(p, m).map((src, i) => (

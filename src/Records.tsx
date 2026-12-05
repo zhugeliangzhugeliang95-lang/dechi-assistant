@@ -1,3 +1,5 @@
+import { calendarEvent } from './calendar'
+import { downloadFile } from './profileExport'
 import { clearDeviceProfile } from './ownProfile'
 import { useCallback, useEffect, useState } from 'react'
 import {
@@ -16,7 +18,7 @@ import {
 import type { DateNote, MemoryItem } from '../shared/domain'
 import { api, Feedback, Gate, message, PageTitle, progressKey, useWorkspace } from './ui'
 
-function useRecords<T>(path: string) {
+export function useRecords<T>(path: string) {
   const [rows, setRows] = useState<T[]>([]),
     [loading, setLoading] = useState(true),
     [loadError, setError] = useState(''),
@@ -40,7 +42,13 @@ function useRecords<T>(path: string) {
   const refresh = useCallback(() => setRevision((n) => n + 1), [])
   return { rows, loading, loadError, refresh }
 }
-function ConfirmRemove({ label, onConfirm }: { label: string; onConfirm: () => Promise<void> }) {
+export function ConfirmRemove({
+  label,
+  onConfirm,
+}: {
+  label: string
+  onConfirm: () => Promise<void>
+}) {
   const [ask, setAsk] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
@@ -98,6 +106,7 @@ function RecordLoad({ error, retry }: { error: string; retry: () => void }) {
   ) : null
 }
 function DateEntry({ row, reload }: { row: DateNote; reload: () => void }) {
+  const [editingPlan, setEditingPlan] = useState(false)
   const [editing, setEditing] = useState(false),
     [review, setReview] = useState(row.review),
     [busy, setBusy] = useState(false),
@@ -132,6 +141,32 @@ function DateEntry({ row, reload }: { row: DateNote; reload: () => void }) {
           {row.place}
         </span>
       </p>
+      <div className="minor-actions">
+        <button disabled={editing || editingPlan} onClick={() => setEditingPlan(true)}>
+          修改时间地点
+        </button>
+        <button
+          onClick={() =>
+            downloadFile(
+              new Blob([calendarEvent(row)], { type: 'text/calendar;charset=utf-8' }),
+              '约会安排.ics',
+            )
+          }
+        >
+          <Download size={15} />
+          导出到日历
+        </button>
+      </div>
+      {editingPlan && (
+        <ScheduleForm
+          row={row}
+          onCancel={() => setEditingPlan(false)}
+          onSaved={() => {
+            setEditingPlan(false)
+            reload()
+          }}
+        />
+      )}
       {editing ? (
         <div className="review-box">
           <label className="field">
@@ -152,7 +187,11 @@ function DateEntry({ row, reload }: { row: DateNote; reload: () => void }) {
                 setBusy(true)
                 setError('')
                 try {
-                  await api('dates/' + row.id, 'PATCH', { review, consent: true })
+                  await api('dates/' + row.id, 'PATCH', {
+                    review,
+                    consent: true,
+                    expectedUpdated: row.updated,
+                  })
                   setEditing(false)
                   setNotice('复盘已保存。')
                   reload()
@@ -176,6 +215,7 @@ function DateEntry({ row, reload }: { row: DateNote; reload: () => void }) {
           {row.review && <p className="review-content">{row.review}</p>}
           <button
             className="text-link"
+            disabled={editingPlan}
             onClick={() => {
               setReview(row.review)
               setEditing(true)
@@ -188,59 +228,80 @@ function DateEntry({ row, reload }: { row: DateNote; reload: () => void }) {
         </>
       )}
       <Feedback error={error} ok={notice} />
+      {error && (
+        <button className="text-link" onClick={reload}>
+          重新读取手记
+        </button>
+      )}
     </article>
   )
 }
-function DatesWork() {
-  const { rows, loading, loadError, refresh } = useRecords<DateNote>('dates')
-  const [title, setTitle] = useState(''),
-    [time, setTime] = useState(''),
-    [place, setPlace] = useState(''),
+function localTimeInput(iso: string) {
+  const d = new Date(iso)
+  return new Date(d.valueOf() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+}
+function ScheduleForm({
+  row,
+  onSaved,
+  onCancel,
+}: {
+  row?: DateNote
+  onSaved: () => void
+  onCancel?: () => void
+}) {
+  const [title, setTitle] = useState(row?.title || ''),
+    [time, setTime] = useState(row ? localTimeInput(row.moment) : ''),
+    [place, setPlace] = useState(row?.place || ''),
     [consent, setConsent] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [ok, setOk] = useState('')
   return (
-    <div className="record-grid">
-      <form
-        className="paper"
-        onSubmit={async (e) => {
-          e.preventDefault()
-          setBusy(true)
-          setError('')
-          setOk('')
-          try {
-            if (!Number.isFinite(new Date(time).valueOf())) throw Error('请选择有效的日期与时间。')
-            await api('dates', 'POST', {
-              title,
-              place,
-              moment: new Date(time).toISOString(),
-              consent,
-            })
-            setTitle('')
-            setTime('')
-            setPlace('')
-            setConsent(false)
-            setOk('安排已保存。')
-            refresh()
-          } catch (e) {
-            setError(message(e))
-          } finally {
-            setBusy(false)
-          }
-        }}
-      >
-        <h2>
-          <CalendarDays size={20} />
-          记下一次安排
-        </h2>
+    <form
+      className={row ? 'review-box' : 'paper'}
+      onSubmit={async (e) => {
+        e.preventDefault()
+        setBusy(true)
+        setError('')
+        setOk('')
+        try {
+          if (!Number.isFinite(new Date(time).valueOf())) throw Error('请选择有效的日期与时间。')
+          await api(row ? 'dates/' + row.id : 'dates', row ? 'PATCH' : 'POST', {
+            expectedUpdated: row?.updated,
+            title,
+            place,
+            moment: new Date(time).toISOString(),
+            consent,
+          })
+          setTitle('')
+          setTime('')
+          setPlace('')
+          setConsent(false)
+          setOk('安排已保存。')
+          onSaved()
+        } catch (e) {
+          setError(message(e))
+        } finally {
+          setBusy(false)
+        }
+      }}
+    >
+      <h2>
+        <CalendarDays size={20} />
+        {row ? '调整已约好的安排' : '记下一次安排'}
+      </h2>
+      <fieldset disabled={busy}>
+        <legend className="sr-only">约会安排</legend>
         <label className="field">
           活动
           <input
             required
             maxLength={60}
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => {
+              setTitle(e.target.value)
+              setConsent(false)
+            }}
             placeholder="例如，一起逛摄影展"
           />
         </label>
@@ -250,7 +311,10 @@ function DatesWork() {
             type="datetime-local"
             required
             value={time}
-            onChange={(e) => setTime(e.target.value)}
+            onChange={(e) => {
+              setTime(e.target.value)
+              setConsent(false)
+            }}
           />
         </label>
         <label className="field">
@@ -259,23 +323,44 @@ function DatesWork() {
             required
             maxLength={80}
             value={place}
-            onChange={(e) => setPlace(e.target.value)}
+            onChange={(e) => {
+              setPlace(e.target.value)
+              setConsent(false)
+            }}
             placeholder="例如，市美术馆入口"
           />
         </label>
         <label className="check-line">
           <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-          我愿意把这份安排保存在本工作区。
+          {row ? '双方已确认这次变动，我愿意保存。' : '我愿意把这份安排保存在本工作区。'}
         </label>
         <button
           className="button"
           disabled={!consent || !title.trim() || !time || !place.trim() || busy}
         >
           <Plus size={17} />
-          保存安排
+          {row ? '保存变动' : '保存安排'}
         </button>
-        <Feedback error={error} ok={ok} />
-      </form>
+      </fieldset>
+      {onCancel && (
+        <button type="button" className="text-link" disabled={busy} onClick={onCancel}>
+          取消修改
+        </button>
+      )}
+      <Feedback error={error} ok={ok} />
+      {error && row && (
+        <button type="button" className="text-link" onClick={onSaved}>
+          放弃修改并重新读取
+        </button>
+      )}
+    </form>
+  )
+}
+function DatesWork() {
+  const { rows, loading, loadError, refresh } = useRecords<DateNote>('dates')
+  return (
+    <div className="record-grid">
+      <ScheduleForm onSaved={refresh} />
       <section className="paper">
         <h2>
           <NotebookPen size={20} />
@@ -380,7 +465,10 @@ function Memories() {
             <div className="memory-row" key={m.id}>
               <div>
                 <p>{m.body}</p>
-                <small>{new Date(m.expires).toLocaleDateString('zh-CN')} 到期</small>
+                <small>
+                  {m.kind === 'quote' ? '已存话题 · ' : ''}
+                  {new Date(m.expires).toLocaleDateString('zh-CN')} 到期
+                </small>
               </div>
               <ConfirmRemove
                 label="删除"
@@ -462,7 +550,7 @@ export function Settings() {
             </div>
             <div>
               <dt>对话原文与回复</dt>
-              <dd>不写入数据库，离开页面即清除草稿</dd>
+              <dd>离开页面即清除草稿。单独授权的原句保存在「已存话题」。</dd>
             </div>
             <div>
               <dt>保存周期</dt>

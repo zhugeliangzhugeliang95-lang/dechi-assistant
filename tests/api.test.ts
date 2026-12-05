@@ -10,6 +10,7 @@ import { app } from '../server/app.ts'
 import type { Bindings } from '../server/app.ts'
 import { openStore } from '../server/sqlite.ts'
 import { prune } from '../server/storage.ts'
+import { calendarEvent } from '../src/calendar.ts'
 import { redact } from '../shared/domain.ts'
 import { providerInfo } from '../server/provider.ts'
 
@@ -298,4 +299,75 @@ test('selected interests carry exact quotes, private guesses and negative prefer
   assert.ok(!neg.leads.some((l: { quote: string }) => l.quote.includes('ENFJ')))
   assert.deepEqual((await inspect('画面记录：从衣服猜她是 INFP')).leads, [])
   assert.deepEqual((await inspect('对方：我喜欢陶艺，但请你不要再联系我。')).leads, [])
+})
+
+test('saved quotes require separate consent, survive retries, and expire within their workspace', async (t) => {
+  const x = setup()
+  t.after(x.close)
+  const a = await x.accept(),
+    b = await x.accept()
+  const quote = { kind: 'quote', body: '对方：这周在练陶艺。', consent: true }
+  assert.equal((await x.req('memories', 'POST', { ...quote, consent: false }, a)).status, 403)
+  await x.req('memories', 'POST', { body: '自己的背景', consent: true }, a)
+  const [first, again] = await Promise.all([1, 2].map(() => x.req('memories', 'POST', quote, a)))
+  assert.deepEqual([first.status, again.status].sort(), [200, 201])
+  const item = await first.json()
+  assert.deepEqual(item, await again.json())
+  assert.deepEqual(await (await x.req('memories?kind=quote', 'GET', undefined, a)).json(), [item])
+  assert.deepEqual(await (await x.req('memories?kind=quote', 'GET', undefined, b)).json(), [])
+  assert.equal((await x.req('memories/' + item.id, 'GET', undefined, b)).status, 404)
+  await x.store.write('UPDATE memories SET expires=0 WHERE id=?', item.id)
+  assert.equal((await x.req('memories/' + item.id, 'GET', undefined, a)).status, 404)
+  const fresh = await (await x.req('memories', 'POST', quote, a)).json()
+  assert.notEqual(item.id, fresh.id)
+  await x.req('memories/' + fresh.id, 'DELETE', undefined, a)
+  assert.equal((await x.req('memories/' + fresh.id, 'GET', undefined, a)).status, 404)
+})
+test('rescheduling preserves the review and rejects stale or partial edits', async (t) => {
+  const x = setup()
+  t.after(x.close)
+  const a = await x.accept(),
+    b = await x.accept()
+  const plan = { title: '陶艺', place: '展馆', moment: '2027-02-14T05:30:00.000Z', consent: true }
+  const row = await (await x.req('dates', 'POST', plan, a)).json()
+  const path = 'dates/' + row.id
+  assert.equal(
+    (
+      await x.req(
+        path,
+        'PATCH',
+        { review: '很放松', consent: true, expectedUpdated: row.updated },
+        a,
+      )
+    ).status,
+    200,
+  )
+  const newest = (await (await x.req('dates', 'GET', undefined, a)).json())[0]
+  const change = { ...plan, place: '展馆北门', expectedUpdated: newest.updated }
+  assert.equal(
+    (await x.req(path, 'PATCH', { ...change, expectedUpdated: row.updated }, a)).status,
+    409,
+  )
+  assert.equal((await x.req(path, 'PATCH', change, b)).status, 404)
+  assert.equal((await x.req(path, 'PATCH', { ...change, consent: false }, a)).status, 403)
+  assert.equal((await x.req(path, 'PATCH', { place: '其他位置', consent: true }, a)).status, 422)
+  assert.equal(
+    (await x.req(path, 'PATCH', { ...change, moment: '2027-02-31T00:30:00.000Z' }, a)).status,
+    422,
+  )
+  assert.equal((await x.req(path, 'PATCH', change, a)).status, 200)
+  const updated = (await (await x.req('dates', 'GET', undefined, a)).json())[0]
+  assert.equal(updated.place, change.place)
+  assert.equal(updated.review, '很放松')
+  const calendar = calendarEvent({
+    ...updated,
+    title: '一起逛展，'.repeat(11),
+    place: '展馆,北门;入口\n一楼',
+  })
+  assert.ok(calendar.split('\r\n').every((l) => Buffer.byteLength(l) <= 75))
+  const unfolded = calendar.replaceAll('\r\n ', '')
+  assert.ok(unfolded.includes('DTSTART:20270214T053000Z\r\n'))
+  assert.ok(unfolded.includes('LOCATION:展馆\\,北门\\;入口\\n一楼\r\n'))
+  assert.ok(unfolded.includes('SUMMARY:' + '一起逛展，'.repeat(11) + '\r\n'))
+  assert.ok(!calendar.includes('很放松'))
 })

@@ -154,13 +154,22 @@ app.post('/api/coach', async (c) => {
     if (!item) return fail(404, '选择的记忆已过期或已删除，请重新选择。')
     memory = item.body
   }
+  let previous
+  if (b.previous !== undefined) {
+    if (!b.previous || typeof b.previous !== 'object' || Array.isArray(b.previous))
+      return fail(422, '上一轮素材格式有误。')
+    const turn = b.previous as Record<string, unknown>
+    previous = { source: content(turn.source, 1600), sent: content(turn.sent, 500) }
+  }
   const scene = b.scene as Scene
-  const bounded = boundaryAdvice(fields.content + '\n' + memory)
+  const bounded = boundaryAdvice(
+    [fields.content, memory, previous?.source, previous?.sent].filter(Boolean).join('\n'),
+  )
   if (bounded) return c.json(bounded)
   const state = providerInfo(c.env)
   if (state.mode === 'unavailable') return fail(503, '模型配置不完整，请在服务端核对设置。')
   if (state.mode === 'demo')
-    return c.json(demoAdvice(scene, fields.content, fields.interests, memory))
+    return c.json(demoAdvice(scene, fields.content, fields.interests, memory, previous))
   permission(b.providerConsent, '请确认本次提交给页面标示的模型服务。')
   if (b.providerHost !== state.provider || b.providerModel !== state.model)
     return fail(409, '模型服务已经变更，请刷新页面，核对服务后重新授权。')
@@ -177,7 +186,12 @@ app.post('/api/coach', async (c) => {
   if (!used) return fail(429, '本工作区一分钟最多提交 8 次，请稍后再试。')
   try {
     return c.json(
-      await liveAdvice(c.env, { scene, ...fields, memory }, c.env.providerFetch, c.req.raw.signal),
+      await liveAdvice(
+        c.env,
+        { scene, ...fields, memory, previous },
+        c.env.providerFetch,
+        c.req.raw.signal,
+      ),
     )
   } catch {
     return fail(502, '模型暂时没有返回可用建议，输入仍留在页面，可稍后重试。')
@@ -185,9 +199,12 @@ app.post('/api/coach', async (c) => {
 })
 app.get('/api/memories', async (c) => {
   const s = session(c)
+  const onlyQuotes = c.req.query('kind') === 'quote'
   return c.json(
     await c.env.db.many<MemoryItem>(
-      'SELECT id, body, expires FROM memories WHERE owner=? AND expires>? ORDER BY expires DESC',
+      'SELECT id, body, kind, expires FROM memories WHERE owner=? AND expires>?' +
+        (onlyQuotes ? " AND kind='quote'" : '') +
+        ' ORDER BY rowid DESC',
       s.id,
       Date.now(),
     ),
@@ -197,20 +214,44 @@ app.post('/api/memories', async (c) => {
   const s = session(c),
     b = await object(c)
   permission(b.consent, '请明确授权保存这一条背景。')
+  const kind = b.kind === undefined ? 'note' : b.kind
+  if (kind !== 'note' && kind !== 'quote') return fail(422, '请选择有效的背景类型。')
   const body = content(b.body, 180),
     id = crypto.randomUUID(),
     expires = Math.min(s.expires, Date.now() + 30 * DAY)
+  if (kind === 'quote')
+    await c.env.db.write('DELETE FROM memories WHERE owner=? AND expires<=?', s.id, Date.now())
   const saved = await c.env.db.write(
-    'INSERT INTO memories (id,owner,body,expires) SELECT ?,?,?,? WHERE (SELECT count(*) FROM memories WHERE owner=? AND expires>?)<30',
+    'INSERT OR IGNORE INTO memories (id,owner,body,kind,expires) SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM memories WHERE owner=? AND expires>?)<30',
     id,
     s.id,
     body,
+    kind,
     expires,
     s.id,
     Date.now(),
   )
+  if (!saved && kind === 'quote') {
+    const existing = await c.env.db.one<MemoryItem>(
+      "SELECT id, body, kind, expires FROM memories WHERE owner=? AND body=? AND kind='quote' AND expires>?",
+      s.id,
+      body,
+      Date.now(),
+    )
+    if (existing) return c.json(existing)
+  }
   if (!saved) return fail(409, '已保存 30 条背景，请先删除用不到的条目。')
-  return c.json({ id, body, expires }, 201)
+  return c.json({ id, body, kind, expires }, 201)
+})
+app.get('/api/memories/:id', async (c) => {
+  const row = await c.env.db.one<MemoryItem>(
+    'SELECT id, body, kind, expires FROM memories WHERE id=? AND owner=? AND expires>?',
+    c.req.param('id'),
+    session(c).id,
+    Date.now(),
+  )
+  if (!row) return fail(404, '这条背景已删除或已到期。')
+  return c.json(row)
 })
 app.delete('/api/memories/:id', async (c) => {
   if (
@@ -231,21 +272,25 @@ app.get('/api/dates', async (c) =>
     ),
   ),
 )
-app.post('/api/dates', async (c) => {
-  const s = session(c),
-    b = await object(c)
-  permission(b.consent, '请确认愿意保存这份安排。')
-  const id = crypto.randomUUID(),
-    title = content(b.title, 60),
+function scheduleFields(b: Record<string, unknown>) {
+  const title = content(b.title, 60),
     place = content(b.place, 80),
-    moment = String(b.moment ?? ''),
-    updated = Date.now()
+    moment = String(b.moment ?? '')
   if (
     !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(moment) ||
     !Number.isFinite(Date.parse(moment)) ||
     new Date(moment).toISOString() !== moment
   )
     return fail(422, '请选择有效的日期和时间。')
+  return { title, place, moment }
+}
+app.post('/api/dates', async (c) => {
+  const s = session(c),
+    b = await object(c)
+  permission(b.consent, '请确认愿意保存这份安排。')
+  const id = crypto.randomUUID(),
+    updated = Date.now()
+  const { title, place, moment } = scheduleFields(b)
   const saved = await c.env.db.write(
     'INSERT INTO dates (id,owner,title,moment,place,updated) SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM dates WHERE owner=?)<50',
     id,
@@ -262,18 +307,38 @@ app.post('/api/dates', async (c) => {
 app.patch('/api/dates/:id', async (c) => {
   const s = session(c),
     b = await object(c)
-  permission(b.consent, '请确认愿意保存复盘。')
-  const review = content(b.review, 800, false)
-  if (
-    !(await c.env.db.write(
-      'UPDATE dates SET review=?,updated=? WHERE owner=? AND id=?',
+  permission(b.consent, '请确认愿意保存这次修改。')
+  const id = c.req.param('id')
+  const revision = b.expectedUpdated ?? null
+  if (revision !== null && (typeof revision !== 'number' || !Number.isSafeInteger(revision)))
+    return fail(422, '记录版本有误，请重新读取。')
+  const editingPlan = 'title' in b || 'moment' in b || 'place' in b
+  if (editingPlan === 'review' in b) return fail(422, '请分别提交完整安排或复盘。')
+  const where = ' WHERE owner=? AND id=? AND (? IS NULL OR updated=?)'
+  const args = [Date.now(), s.id, id, revision, revision] as const
+  let changed: number
+  if (editingPlan) {
+    const plan = scheduleFields(b)
+    changed = await c.env.db.write(
+      'UPDATE dates SET title=?,place=?,moment=?,updated=MAX(updated+1,?)' + where,
+      plan.title,
+      plan.place,
+      plan.moment,
+      ...args,
+    )
+  } else {
+    const review = content(b.review, 800, false)
+    changed = await c.env.db.write(
+      'UPDATE dates SET review=?,updated=MAX(updated+1,?)' + where,
       review,
-      Date.now(),
-      s.id,
-      c.req.param('id'),
-    ))
-  )
+      ...args,
+    )
+  }
+  if (!changed) {
+    if (await c.env.db.one('SELECT id FROM dates WHERE owner=? AND id=?', s.id, id))
+      return fail(409, '这份手记已在其他页面修改，请重新读取后再编辑。')
     return fail(404, '找不到这份手记。')
+  }
   return c.json({ ok: true })
 })
 app.delete('/api/dates/:id', async (c) => {

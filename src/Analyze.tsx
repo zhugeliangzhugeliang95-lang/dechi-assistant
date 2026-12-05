@@ -13,6 +13,7 @@ import {
 import type { ChatSeed, Observation } from '../shared/domain'
 import { redact } from '../shared/domain'
 import { api, Feedback, Gate, message, PageTitle } from './ui'
+import { SaveQuote, SavedTopics } from './SavedTopics'
 import { loadProfile } from './ownProfile'
 const PhotoObservation = lazy(() => import('./PhotoObservation'))
 const SafeImport = lazy(() => import('./SafeImport'))
@@ -326,6 +327,7 @@ function AnalysisForm({ onChat, initial }: { onChat: (v: ChatSeed) => void; init
                   >
                     从这句准备回复 <ArrowRight size={15} />
                   </button>
+                  <SaveQuote key={result.leads[lead].quote} quote={result.leads[lead].quote} />
                 </>
               ) : (
                 <p>这段话没有适合继续展开的线索。可以换一段对方愿意分享的内容。</p>
@@ -347,8 +349,26 @@ export default function Analyze({
   return (
     <>
       <PageTitle title="资料分析" desc="先看看对方确实说过什么，再决定聊哪一句。" />
+      <nav className="view-switch topic-nav" aria-label="资料和话题">
+        <a
+          href={start === 'saved' ? '#/analyze/contact' : window.location.hash || '#/analyze'}
+          aria-current={start !== 'saved' ? 'page' : undefined}
+        >
+          分析素材
+        </a>
+        <a href="#/analyze/saved" aria-current={start === 'saved' ? 'page' : undefined}>
+          已存话题
+        </a>
+      </nav>
       <Gate>
-        <AnalysisForm initial={start === 'contact' ? '已有对话' : '主页或朋友圈'} onChat={onChat} />
+        {start === 'saved' ? (
+          <SavedTopics onChat={onChat} />
+        ) : (
+          <AnalysisForm
+            initial={start === 'contact' ? '已有对话' : '主页或朋友圈'}
+            onChat={onChat}
+          />
+        )}
       </Gate>
     </>
   )

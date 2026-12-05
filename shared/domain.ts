@@ -22,6 +22,10 @@ export interface ChatSeed {
   scene: Scene
   statements?: string[]
 }
+export interface PreviousExchange {
+  source: string
+  sent: string
+}
 export interface Choice {
   label: string
   text: string
@@ -35,6 +39,7 @@ export interface Advice {
   pause: boolean
 }
 export interface MemoryItem {
+  kind: 'note' | 'quote'
   id: string
   body: string
   expires: number

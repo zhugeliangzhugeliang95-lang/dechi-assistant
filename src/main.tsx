@@ -69,6 +69,7 @@ function App() {
     [epoch, setEpoch] = useState(0)
   const [resetNotice, setResetNotice] = useState(false)
   const [seed, setSeed] = useState<ChatSeed | null>(null)
+  const pendingSeed = useRef<{ path: string; value: ChatSeed } | null>(null)
   const main = useRef<HTMLElement>(null),
     sequence = useRef(0),
     opened = useRef<HTMLButtonElement>(null),
@@ -80,6 +81,7 @@ function App() {
       if (sequence.current === stamp) {
         if (!s.adult) {
           releaseDraft()
+          pendingSeed.current = null
           setSeed(null)
         }
         setStatus(s)
@@ -100,7 +102,8 @@ function App() {
     const hash = () => {
       setResetNotice(false)
       const next = currentPath()
-      if (!next.startsWith('coach')) setSeed(null)
+      setSeed(pendingSeed.current?.path === next ? pendingSeed.current.value : null)
+      pendingSeed.current = null
       setPath(next)
       setDrawer(false)
       window.scrollTo({ top: 0, behavior: 'instant' })
@@ -113,6 +116,7 @@ function App() {
     const cleared = (e: StorageEvent) => {
       if (e.key === 'dechi.reset') {
         releaseDraft()
+        pendingSeed.current = null
         setSeed(null)
         setEpoch((x) => x + 1)
         void refresh()
@@ -154,6 +158,7 @@ function App() {
   const forget = () => {
     setResetNotice(true)
     releaseDraft()
+    pendingSeed.current = null
     setSeed(null)
     sequence.current++
     try {
@@ -204,9 +209,10 @@ function App() {
       <Analyze
         start={sub}
         onChat={(v) => {
-          setSeed(v)
-          window.location.hash =
-            '/coach/' + (sub === 'new' ? 'new' : 'contact') + (third ? '/' + third : '')
+          const destination =
+            'coach/' + (sub === 'new' ? 'new' : 'contact') + (third ? '/' + third : '')
+          pendingSeed.current = { path: destination, value: v }
+          window.location.hash = '/' + destination
         }}
       />
     ),

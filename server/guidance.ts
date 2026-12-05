@@ -1,5 +1,5 @@
 import { redact } from '../shared/domain.ts'
-import type { Advice, Choice, Observation, Scene } from '../shared/domain.ts'
+import type { Advice, Choice, Observation, PreviousExchange, Scene } from '../shared/domain.ts'
 
 const subjects = [
   {
@@ -217,12 +217,18 @@ export function demoAdvice(
   content: string,
   interests: string,
   memory: string,
+  previous?: PreviousExchange,
 ): Advice {
   const bounded = boundaryAdvice(content + '\n' + memory)
   if (bounded) return bounded
   const material = otherMaterial(content)
   const source = topics(material)[0]
-  const subject = source ?? topics(material + '\n' + otherMaterial(memory))[0]
+  const previousTopic = previous && topics(otherMaterial(previous.source))[0]
+  const carryTopic =
+    previousTopic && !declinedTopic.test(material) && !/换个?话题|不提这个|说点别的/u.test(material)
+      ? previousTopic
+      : undefined
+  const subject = source ?? carryTopic ?? topics(material + '\n' + otherMaterial(memory))[0]
   const stated = material.split(/[。！？!?\n]+/u).flatMap(statedActivities)[0]
   let choices: Choice[]
   if (scene === '轻松邀约') {
@@ -259,18 +265,22 @@ export function demoAdvice(
     const shared = source && topics(interests).includes(source)
     const opening =
       source?.opener ??
-      (stated
-        ? '你提到' + stated + '，最早是怎么开始的？'
-        : subject
-          ? '如果你愿意聊，我有点好奇你对' + subject.name + '有没有兴趣？'
-          : '最近有什么你特别想聊的？')
+      (carryTopic && !stated
+        ? '原来是这样。刚才说的' + carryTopic.name + '，还有哪个细节让你印象挺深的？'
+        : stated
+          ? '你提到' + stated + '，最早是怎么开始的？'
+          : subject
+            ? '如果你愿意聊，我有点好奇你对' + subject.name + '有没有兴趣？'
+            : '最近有什么你特别想聊的？')
     const follow =
       source?.follow ??
-      (stated
-        ? '说起' + stated + '，最近有没有哪一次特别有意思？'
-        : subject
-          ? '刚好想到' + subject.name + '这个话题。你平时会接触吗？'
-          : '要不要换个轻松的话题？听你的。')
+      (carryTopic && !stated
+        ? '我大概明白了。你刚说的这点，我还挺想听你展开讲讲。'
+        : stated
+          ? '说起' + stated + '，最近有没有哪一次特别有意思？'
+          : subject
+            ? '刚好想到' + subject.name + '这个话题。你平时会接触吗？'
+            : '要不要换个轻松的话题？听你的。')
     choices = [
       choice(
         scene === '初次开场' ? '从细节开场' : '顺着话题',
@@ -292,7 +302,9 @@ export function demoAdvice(
     pause: false,
     situation: source
       ? '这段内容提到了' + source.name + '；可以从具体细节开始。'
-      : '目前提供的线索有限，可以从一个轻松、容易回答的问题开始。',
+      : carryTopic && !stated
+        ? '你选择引用了上一轮聊到的' + carryTopic.name + '，可以顺着对方的新回复往下聊。'
+        : '目前提供的线索有限，可以从一个轻松、容易回答的问题开始。',
     choices,
     next:
       scene === '轻松邀约'

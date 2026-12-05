@@ -13,7 +13,14 @@ import {
   Sparkles,
 } from 'lucide-react'
 import { redact, scenarios } from '../shared/domain'
-import type { Advice, ChatSeed, MemoryItem, Observation, Scene } from '../shared/domain'
+import type {
+  Advice,
+  ChatSeed,
+  MemoryItem,
+  Observation,
+  PreviousExchange,
+  Scene,
+} from '../shared/domain'
 import { api, copyText, Feedback, Gate, message, PageTitle, useWorkspace } from './ui'
 import { platforms } from './content'
 const SafeImport = lazy(() => import('./SafeImport'))
@@ -165,7 +172,8 @@ function CoachWork({
   const [scene, setScene] = useState<Scene>(
     seed?.scene ?? (start === 'new' ? '初次开场' : '接住话题'),
   )
-  const [lastSent, setLastSent] = useState('')
+  const [previous, setPrevious] = useState<PreviousExchange | null>(null)
+  const [usePrevious, setUsePrevious] = useState(false)
   const [text, setText] = useState(
       seed ? [...new Set([seed.quote, ...(seed.statements || [])])].join('\n') : '',
     ),
@@ -229,10 +237,7 @@ function CoachWork({
     setText(clean)
     setInterests(own)
     const input = {
-      content:
-        lastSent && clean.length < 1540
-          ? '我：' + lastSent.slice(0, Math.min(470, 1590 - clean.length)) + '\n对方：' + clean
-          : clean,
+      content: clean,
       interests: own,
       scene,
       memoryId,
@@ -247,7 +252,12 @@ function CoachWork({
       if (c.signal.aborted) return
       setObservation(evidence)
       if (kind === 'coach') {
-        const v = await api<Advice>('coach', 'POST', input, c.signal)
+        const v = await api<Advice>(
+          'coach',
+          'POST',
+          { ...input, ...(usePrevious && previous ? { previous } : {}) },
+          c.signal,
+        )
         if (c.signal.aborted) return
         setAdvice(v)
         setVersion((x) => x + 1)
@@ -314,10 +324,34 @@ function CoachWork({
                   填入虚构示例
                 </button>
               </div>
-              {lastSent && (
+              {previous && (
                 <div className="previous-message">
+                  <small>上一轮的素材</small>
+                  <p>{previous.source}</p>
                   <small>我上一句手动发了</small>
-                  <p>{lastSent}</p>
+                  <p>{previous.sent}</p>
+                  <label className="check-line">
+                    <input
+                      type="checkbox"
+                      checked={usePrevious}
+                      onChange={(e) => {
+                        setUsePrevious(e.target.checked)
+                        invalidate(true)
+                      }}
+                    />
+                    这次生成时引用上一轮
+                  </label>
+                  <button
+                    type="button"
+                    className="text-link"
+                    onClick={() => {
+                      setPrevious(null)
+                      setUsePrevious(false)
+                      invalidate(true)
+                    }}
+                  >
+                    清除上一轮
+                  </button>
                   <strong>接下来填入对方的新回复</strong>
                 </div>
               )}
@@ -464,8 +498,10 @@ function CoachWork({
               key={version}
               data={advice}
               nextRound={(sent) => {
-                setLastSent(sent)
+                setPrevious({ source: redact(text), sent: redact(sent) })
+                setUsePrevious(false)
                 setScene('接住话题')
+                setMemoryId('')
                 putText('')
                 requestAnimationFrame(() => {
                   form.current?.focus()

@@ -1,6 +1,6 @@
 # 得吃助手 · Gemini 协作交接
 
-整理于 2026-12-04。项目面向成年用户，当前基线为 12 月 1 日交付的「形象工作室版」。解压后进入 dechi 目录，本说明与 README.md、package.json 同级。60–70% 表示首期约定的功能范围。
+公开仓库以 main 分支为协作基线。项目面向成年用户。12 月 5 日更新了朋友圈草稿和逐图排序、真实细节写作、已存话题、逐轮上下文、改期和个人日历导出。可从 README 的直达入口和 tests/browser.mjs 的实际操作查看这些功能。60–70% 表示首期约定的功能范围。
 
 ## 第一轮协作建议
 
@@ -26,8 +26,8 @@
 | 要检查的动作 | 入口与实现 |
 | --- | --- |
 | 首页、手机导航和两条路径 | src/main.tsx、src/ProfileStudio.tsx、src/Catalog.tsx |
-| 修图、访客预览、草稿和素材包 | src/PhotoSlotEditor.tsx、src/ProfilePreview.tsx、src/ownProfile.ts、src/profileExport.ts |
-| 截图识字、照片记录及资料分析 | src/SafeImport.tsx、src/PhotoObservation.tsx、src/Analyze.tsx、server/guidance.ts |
+| 修图、访客预览、草稿和素材包 | src/PhotoSlotEditor.tsx、src/MomentsPanel.tsx、src/WritingWorkshop.tsx、src/ProfilePreview.tsx、src/ownProfile.ts、src/profileExport.ts |
+| 截图识字、照片记录及资料分析 | src/SafeImport.tsx、src/PhotoObservation.tsx、src/Analyze.tsx、src/SavedTopics.tsx、server/guidance.ts |
 | 逐轮聊天、模型和授权 | src/Coach.tsx、shared/domain.ts、server/app.ts、server/provider.ts |
 | 记忆、约会、删除与持久化 | src/Records.tsx、server/storage.ts、server/sqlite.ts、drizzle/ |
 | 视觉、响应式和 PWA | src/studio.css、src/styles.css、public/manifest.webmanifest、scripts/build.mjs |
