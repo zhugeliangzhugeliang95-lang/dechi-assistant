@@ -61,18 +61,20 @@ function field(value: unknown, max: number) {
     throw Error('shape')
   return redact(value)
 }
-export async function liveAdvice(
+export interface ModelMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+export async function requestModelJson(
   env: ProviderConfig,
-  input: {
-    scene: Scene
-    content: string
-    interests: string
-    memory: string
-    previous?: PreviousExchange
-  },
+  name: string,
+  objectSchema: object,
+  instruction: string,
+  messages: ModelMessage[],
+  maxTokens: number,
   call = fetch,
   incoming?: AbortSignal,
-): Promise<Advice> {
+): Promise<Record<string, unknown>> {
   const url = env.AI_BASE_URL!.trim().replace(/\/+$/, '') + '/chat/completions'
   const configured = Number(env.AI_TIMEOUT_MS || 22_000)
   const timeout = Number.isFinite(configured)
@@ -85,7 +87,7 @@ export async function liveAdvice(
       ? {
           response_format: {
             type: 'json_schema',
-            json_schema: { name: 'coach_reply', strict: true, schema },
+            json_schema: { name, strict: true, schema: objectSchema },
           },
           reasoning_effort: 'none',
         }
@@ -101,23 +103,43 @@ export async function liveAdvice(
     body: JSON.stringify({
       model: env.AI_MODEL!.trim(),
       temperature: 0.65,
-      max_tokens: 1450,
+      max_tokens: maxTokens,
       ...output,
-      messages: [
-        { role: 'system', content: prompt },
-        { role: 'user', content: JSON.stringify(input) },
-      ],
+      messages: [{ role: 'system', content: instruction }, ...messages],
     }),
   })
   if (!response.ok) throw Error('provider')
   const data = (await response.json()) as { choices?: { message?: { content?: string } }[] }
   const raw = data.choices?.[0]?.message?.content
   if (typeof raw !== 'string' || raw.length > 12_000) throw Error('shape')
-  const result = JSON.parse(
+  return JSON.parse(
     raw
       .trim()
       .replace(/^\x60{3}(?:json)?\s*/i, '')
       .replace(/\s*\x60{3}$/, ''),
+  )
+}
+export async function liveAdvice(
+  env: ProviderConfig,
+  input: {
+    scene: Scene
+    content: string
+    interests: string
+    memory: string
+    previous?: PreviousExchange
+  },
+  call = fetch,
+  incoming?: AbortSignal,
+): Promise<Advice> {
+  const result = await requestModelJson(
+    env,
+    'coach_reply',
+    schema,
+    prompt,
+    [{ role: 'user', content: JSON.stringify(input) }],
+    1450,
+    call,
+    incoming,
   )
   if (
     typeof result.pause !== 'boolean' ||

@@ -25,7 +25,7 @@ import Coach from './Coach'
 import Learning from './Learning'
 import ProfileStudio from './ProfileStudio'
 import Analyze from './Analyze'
-import { clearExpiredProfile, profileStorageKey, releaseDraft } from './ownProfile'
+import { clearExpiredProfile, profileStep, profileStorageKey, releaseDraft } from './ownProfile'
 import { Dates, Settings } from './Records'
 import type { InstallPrompt } from './Records'
 import './styles.css'
@@ -109,7 +109,9 @@ function App() {
       setPath(next)
       setDrawer(false)
       window.scrollTo({ top: 0, behavior: 'instant' })
-      requestAnimationFrame(() => main.current?.focus({ preventScroll: true }))
+      requestAnimationFrame(() => {
+        if (!main.current?.contains(document.activeElement)) main.current?.focus({ preventScroll: true })
+      })
     }
     const down = () => setOffline(true),
       expired = () => {
@@ -205,7 +207,7 @@ function App() {
   const routes: Record<string, ReactNode> = {
     '': <ProfileStudio />,
     new: <NewPeople />,
-    learn: <Learning id={sub} />,
+    learn: <Learning id={sub} fromPost={third==='myPost'} />,
     platform: <Platform id={sub} />,
     coach: <Coach start={sub} platform={third} seed={seed} />,
     analyze: (
@@ -219,21 +221,7 @@ function App() {
         }}
       />
     ),
-    profile: (
-      <ProfileStudio
-        first={
-          sub === 'bio'
-            ? 1
-            : sub === 'style'
-              ? 2
-              : sub === 'moments'
-                ? 3
-                : sub === 'preview'
-                  ? 4
-                  : 0
-        }
-      />
-    ),
+    profile: <ProfileStudio first={profileStep(sub)} />,
     dates: <Dates />,
     courses: <Courses />,
     lesson: <LessonPage id={sub} />,

@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie'
 import { bodyLimit } from 'hono/body-limit'
-import { fail, object, permission, session } from './http.ts'
+import { fail, object, permission, session, permitModel } from './http.ts'
 import type { Runtime, C } from './http.ts'
 import { replyState, conversationPace } from './pace.ts'
 import { learning } from './learning.ts'
@@ -144,20 +144,7 @@ app.post('/api/coach', async (c) => {
   if (state.mode === 'unavailable') return fail(503, '模型配置不完整，请在服务端核对设置。')
   if (state.mode === 'demo')
     return c.json(demoAdvice(scene, fields.content, fields.interests, memory, previous))
-  permission(b.providerConsent, '请确认本次提交给页面标示的模型服务。')
-  if (b.providerHost !== state.provider || b.providerModel !== state.model)
-    return fail(409, '模型服务已经变更，请刷新页面，核对服务后重新授权。')
-  const now = Date.now(),
-    cutoff = now - 60_000
-  const used = await c.env.db.write(
-    'UPDATE sessions SET attempts=CASE WHEN window_start<=? THEN 1 ELSE attempts+1 END, window_start=CASE WHEN window_start<=? THEN ? ELSE window_start END WHERE id=? AND (window_start<=? OR attempts<8)',
-    cutoff,
-    cutoff,
-    now,
-    s.id,
-    cutoff,
-  )
-  if (!used) return fail(429, '本工作区一分钟最多提交 8 次，请稍后再试。')
+  await permitModel(c, s.id, b, state)
   try {
     return c.json(
       await liveAdvice(

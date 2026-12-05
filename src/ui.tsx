@@ -30,7 +30,10 @@ export async function api<T>(
   const cancel = () => controller.abort()
   if (signal?.aborted) cancel()
   else signal?.addEventListener('abort', cancel, { once: true })
-  const timer = setTimeout(cancel, path === 'coach' ? 160_000 : 30_000)
+  const timer = setTimeout(
+    cancel,
+    path === 'coach' || path === 'learning/free/turn' ? 160_000 : 30_000,
+  )
   try {
     let res: Response
     try {

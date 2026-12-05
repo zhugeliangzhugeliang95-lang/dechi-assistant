@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
+import { FreeTrainer } from './FreeTrainer'
 import { ArrowRight } from 'lucide-react'
-import type { LearningPlan, PracticeAction, PracticeView, ProfileSignals } from '../shared/learning'
-import { blankProfile, interestList, loadProfile } from './ownProfile'
+import type { LearningPlan, PracticeAction, PracticeView } from '../shared/learning'
+import { blankProfile, loadProfile, studioReadiness } from './ownProfile'
 import { api, Feedback, Gate, message, PageTitle } from './ui'
 
 function Roadmap() {
@@ -13,17 +14,7 @@ function Roadmap() {
     async function read() {
       const { record } = await loadProfile(c.signal)
       const p = record?.profile || blankProfile()
-      const profile: ProfileSignals = {
-        portrait: !!p.photos[0],
-        activityPhoto: !!p.photos[2],
-        hasName: !!p.name.trim(),
-        hasBio: !!p.bio.trim(),
-        hasInterest: !!interestList(p.interests).length,
-        hasConversationHook: !!p.intention.trim(),
-        outfitPieces: p.wardrobe.filter((v, i) => v.trim() || p.wardrobePhotos[i]).length,
-        moments: p.moments.length,
-      }
-      const next = await api<LearningPlan>('learning/plan', 'POST', { profile }, c.signal)
+      const next = await api<LearningPlan>('learning/plan', 'POST', await studioReadiness(p), c.signal)
       if (!c.signal.aborted) setPlan(next)
     }
     setError('')
@@ -74,7 +65,12 @@ function Roadmap() {
       </section>
       <section className="paper">
         <h2>先在虚构对话里练习</h2>
-        <p className="muted">随时可以先练。对方的台词来自教学脚本，反馈由本地规则给出。</p>
+        <a className="button secondary" href="#/learn/free">
+          用真实 AI 自由陪练
+        </a>
+        <p className="muted">
+          下列五组是有提示的教学脚本。进入上方「自由陪练」可让真实模型接着你写的话聊。
+        </p>
         {plan.practices.map((t) => (
           <article className="entry" key={t.id}>
             <h3>{t.title}</h3>
@@ -287,11 +283,19 @@ function Practice({ id }: { id: string }) {
     </section>
   )
 }
-export default function Learning({ id }: { id: string }) {
+export default function Learning({ id, fromPost = false }: { id: string; fromPost?: boolean }) {
   return (
     <>
       <PageTitle title="新手路线" desc="从准备自己的主页，到写出第一条消息，再练习接话和收尾。" />
-      <Gate>{id ? <Practice key={id} id={id} /> : <Roadmap />}</Gate>
+      <Gate>
+        {id === 'free' ? (
+          <FreeTrainer fromPost={fromPost} />
+        ) : id ? (
+          <Practice key={id} id={id} />
+        ) : (
+          <Roadmap />
+        )}
+      </Gate>
     </>
   )
 }

@@ -3,7 +3,7 @@ import type { BioReview, DraftFeedback, ReplyState } from '../shared/learning'
 import { redact } from '../shared/domain'
 import { api, copyText, Feedback, message } from './ui'
 
-function useReview<T>() {
+export function useReview<T>() {
   const [result, setResult] = useState<T | null>(null)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)

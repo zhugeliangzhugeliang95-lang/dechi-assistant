@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { freePractice } from './freePractice.ts'
 import { object, session, permission, fail } from './http.ts'
 import type { Runtime } from './http.ts'
 import { redact } from '../shared/domain.ts'
@@ -8,11 +9,13 @@ import type {
   PracticeRecap,
   PracticeCard,
   ProfileSignals,
-  ProfileTask,
 } from '../shared/learning.ts'
 import { tracks } from './practiceContent.ts'
 import type { Track } from './practiceContent.ts'
 import { replyState } from './pace.ts'
+import { choosePhotos, checkMoment, interviewBio } from './studioGuide.ts'
+import { profileTasks, type StudioSignals } from '../shared/studioGuide.ts'
+import { providerInfo } from './provider.ts'
 import { reviewBio } from './profileReview.ts'
 import { reviewDraft } from './draftReview.ts'
 import { restricted } from './guidance.ts'
@@ -92,58 +95,17 @@ function signals(input: unknown): ProfileSignals {
     return fail(422, '主页完成项应为勾选状态及有效数量。')
   return raw as unknown as ProfileSignals
 }
-function profileTasks(p: ProfileSignals): ProfileTask[] {
-  return [
-    {
-      title: '选一张认得出你的首图',
-      href: '#/profile/photos',
-      ready: p.portrait,
-      action:
-        '找一张最近的单人实拍放到第一格。手头没有，就白天靠窗站半步，请朋友和你说话时拍两张，自己挑一张。',
-      check: '缩小到头像大小，自己仍能认出脸。系统只检查首图位置是否有照片。',
-    },
-    {
-      title: '用自己常穿的衣服搭一套',
-      href: '#/profile/style',
-      ready: p.outfitPieces >= 2,
-      action:
-        p.outfitPieces === 1
-          ? '你已经放好一件。补一件平时真会和它一起穿的衣物，再选出门场合和打理头发的时间。'
-          : '先选真实的出门场合。在上衣和下装各记一件现有单品，选平时打理头发的时间，照镜子试穿一次。',
-      check: '至少两个衣物位置有名称或实拍。发型和实际舒适度由自己确认。',
-    },
-    {
-      title: '补一张正在做事的照片',
-      href: '#/profile/photos',
-      ready: p.activityPhoto,
-      action:
-        '从做饭、骑车、看展里挑一件自己真的做过的事，把看得出动作或作品的照片放进「正在做的事」。',
-      check: '让朋友只看这张图，说说你在做什么。系统检查的是第三个照片位。',
-    },
-    {
-      title: '写一段别人能接话的介绍',
-      href: '#/profile/bio',
-      ready: p.hasName && p.hasBio && p.hasInterest && p.hasConversationHook,
-      action: !p.hasBio
-        ? '先写自己最近具体做过的一件事，用日常说话的口气写一句。再补昵称、一个兴趣，以及你愿意聊的细节。'
-        : !p.hasName
-          ? '介绍已经有了，补一个愿意被称呼的昵称。'
-          : !p.hasInterest
-            ? '从简介里找出一件真喜欢的事，填到「我的真实兴趣」。'
-            : '在「别人可以从哪件事跟我聊」写一个细节，例如哪段路线最值得停下来。',
-      check: '昵称、简介、真实兴趣和可聊细节四项均有内容。读给自己听一次。',
-    },
-    {
-      title: '把两条生活动态连起来看',
-      href: '#/profile/moments',
-      ready: p.moments >= 2,
-      action:
-        p.moments === 1
-          ? '已有一条。再挑另一段日常，例如从完成品换到制作过程，排好首图后加入编排。'
-          : '先记一件刚做过的小事，再记一个想留下的瞬间。每条可只配实拍或一句话，加入编排，再从访客视角检查。',
-      check: '两条动态已经加入编排。它们可以一直留在自己的工作室。',
-    },
-  ]
+function studioSignals(v: unknown): StudioSignals | undefined {
+  if (v === undefined) return undefined
+  const keys = ['portraitChecked', 'plainBio', 'plainHook', 'duplicatePost', 'unfinishedPost']
+  if (
+    !v ||
+    typeof v !== 'object' ||
+    Object.keys(v).length !== keys.length ||
+    keys.some((k) => typeof (v as Record<string, unknown>)[k] !== 'boolean')
+  )
+    return fail(422, '主页辅导项无效。')
+  return v as StudioSignals
 }
 function textField(raw: unknown, max: number) {
   if (typeof raw !== 'string' || !raw.trim() || raw.length > max)
@@ -153,10 +115,11 @@ function textField(raw: unknown, max: number) {
 const uuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(value)
 export const learning = new Hono<Runtime>()
+learning.route('/free', freePractice)
 learning.post('/plan', async (c) => {
   const owner = session(c).id
   const b = await object(c)
-  const tasks = profileTasks(signals(b.profile))
+  const tasks = profileTasks(signals(b.profile), studioSignals(b.coaching))
   const runs = await c.env.db.many<{ track: string; node: string; completions: number }>(
     'SELECT track,node,completions FROM beginner_practice WHERE owner=?',
     owner,
@@ -168,22 +131,72 @@ learning.post('/plan', async (c) => {
     ),
   )
   const task = tasks.find((x) => !x.ready)
-  const drill =
-    practices.find((x) => x.status === 'active') ?? practices.find((x) => !x.completions)
-  const next = task
-    ? { title: task.title, action: task.action, href: task.href }
-    : drill
-      ? {
-          title: drill.title,
-          action: drill.skill,
-          href: '#/learn/' + drill.id,
-        }
-      : {
-          title: '用自己写的第一句试一次',
-          action: '有经过授权的真实素材时，先选一句原话，再到聊天军师里检查自己的草稿。',
-          href: '#/analyze/contact',
-        }
+  const ongoing = practices.find((x) => x.status === 'active')
+  const drill = ongoing ?? practices.find((x) => !x.completions)
+  const transfer = {
+    title: '用自己写的第一句试一次',
+    action:
+      '已经有获准使用的真实素材时，选一句对方原话，到聊天军师里检查自己的草稿。也可以继续陪练。',
+    href: '#/analyze/contact',
+  }
+  let next = transfer
+  if (task) next = { title: task.title, action: task.action, href: task.href }
+  else if (!ongoing && providerInfo(c.env).mode === 'live') {
+    const free = await c.env.db.one<{ turns: number; ended: number }>(
+      'SELECT turns,ended FROM free_practice WHERE owner=? AND expires>?',
+      owner,
+      Date.now(),
+    )
+    if (!free || (!free.ended && free.turns < 2))
+      next = {
+        title: free?.turns ? '接住刚才那句回复' : '用自己的话和 AI 练一轮',
+        action: free?.turns
+          ? '读一遍刚才的回复，选你最想接的一个细节。卡住时打开这一轮的提示。'
+          : '选一个虚构场景，自己写第一句。对方会接着你写的细节回应。',
+        href: '#/learn/free',
+      }
+  } else if (drill) next = { title: drill.title, action: drill.skill, href: '#/learn/' + drill.id }
   return c.json({ tasks, practices, next } satisfies LearningPlan)
+})
+learning.post('/photos', async (c) => {
+  session(c)
+  const b = await object(c)
+  return c.json(choosePhotos(b.candidates))
+})
+learning.post('/moment-review', async (c) => {
+  session(c)
+  const b = await object(c)
+  permission(b.authorized, '请确认可以检查本条配文。')
+  if (
+    typeof b.body !== 'string' ||
+    b.body.length > 240 ||
+    typeof b.repeated !== 'boolean' ||
+    typeof b.pictures !== 'number' ||
+    !Number.isInteger(b.pictures) ||
+    b.pictures < 0 ||
+    b.pictures > 9 ||
+    typeof b.existing !== 'number' ||
+    !Number.isInteger(b.existing) ||
+    b.existing < 0 ||
+    b.existing > 12
+  )
+    return fail(422, '请核对配文和配图数量。')
+  return c.json(checkMoment(redact(b.body), b.pictures, b.repeated, b.existing))
+})
+learning.post('/bio-interview', async (c) => {
+  session(c)
+  const b = await object(c)
+  permission(b.authorized, '请确认使用自己的经历。')
+  if (
+    typeof b.activity !== 'string' ||
+    b.activity.length > 55 ||
+    typeof b.detail !== 'string' ||
+    b.detail.length > 65 ||
+    typeof b.interests !== 'string' ||
+    b.interests.length > 140
+  )
+    return fail(422, '请核对活动、细节和兴趣的长度。')
+  return c.json(interviewBio(redact(b.activity), redact(b.detail), redact(b.interests)))
 })
 learning.post('/bio-review', async (c) => {
   session(c)

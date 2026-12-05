@@ -686,3 +686,307 @@ test('a topic change, two different invitations, and polite goodbye keep differe
   assert.equal(stop.pause, true)
   assert.deepEqual(stop.choices, [])
 })
+
+test('studio coaching takes photo marks, authors a bio from user details, and guides a draft to publication', async (t) => {
+  const x = setup()
+  t.after(x.close)
+  const cookie = await x.accept()
+  const req = (path: string, data: unknown) => x.req('learning/' + path, 'POST', data, cookie)
+  const check = async (path: string, data: unknown) => {
+    const r = await req(path, data)
+    assert.equal(r.status, 200)
+    return r.json()
+  }
+  const portrait = { slot: 1, role: 'portrait', clear: true, recent: true }
+  assert.equal(
+    (await req('photos', { candidates: [{ ...portrait, url: 'not-allowed' }] })).status,
+    422,
+  )
+  assert.equal((await req('photos', { candidates: [portrait, portrait] })).status, 422)
+  const picked = await check('photos', {
+    candidates: [{ ...portrait, slot: 0, role: 'activity' }, portrait],
+  })
+  assert.deepEqual([picked.cover, picked.activity], [1, 0])
+  assert.equal((await check('photos', { candidates: [{ ...portrait, clear: false }] })).cover, null)
+  const bio = { activity: '喜欢音乐', interests: '音乐', detail: '', authorized: true }
+  let v = await check('bio-interview', bio)
+  assert.equal(v.stage, 'activity')
+  assert.match(v.prompt, /歌名/)
+  v = await check('bio-interview', { ...bio, activity: '周五弹吉他' })
+  assert.equal(v.stage, 'detail')
+  v = await check('bio-interview', {
+    ...bio,
+    activity: '周五弹吉他',
+    detail: '琴弦换过以后亮了很多',
+  })
+  assert.match(v.bio, /周五弹吉他/)
+  assert.match(v.hook, /琴弦/)
+  const post = { authorized: true, body: '', pictures: 0, existing: 0, repeated: false }
+  for (const m of [
+    post,
+    { ...post, body: '开心' },
+    { ...post, body: '做了一碗面', repeated: true },
+  ])
+    assert.equal((await check('moment-review', m)).ready, false)
+  assert.equal((await check('moment-review', { ...post, pictures: 1 })).ready, true)
+  assert.equal((await req('moment-review', { ...post, authorized: false })).status, 403)
+  const coaching = {
+    portraitChecked: true,
+    plainBio: false,
+    plainHook: false,
+    duplicatePost: false,
+    unfinishedPost: false,
+  }
+  for (const [over, href] of [
+    [{ portraitChecked: false }, '#/profile/photos'],
+    [{ plainBio: true }, '#/profile/bio'],
+    [{ duplicatePost: true }, '#/profile/moments'],
+  ] as const)
+    assert.equal(
+      (await check('plan', { profile: completeProfile, coaching: { ...coaching, ...over } })).next
+        .href,
+      href,
+    )
+  assert.match(
+    (
+      await check('plan', {
+        profile: { ...completeProfile, moments: 0 },
+        coaching: { ...coaching, unfinishedPost: true },
+      })
+    ).next.action,
+    /草稿/,
+  )
+})
+const freeTarget = {
+  AI_BASE_URL: 'http://127.0.0.1:11434/v1',
+  AI_API_KEY: 'fictional',
+  AI_MODEL: 'local-test',
+}
+const freeConsent = {
+  providerConsent: true,
+  providerHost: '127.0.0.1:11434',
+  providerModel: 'local-test',
+}
+const freeResult = (n: number, part = {}) =>
+  Response.json({
+    choices: [
+      {
+        message: {
+          content: JSON.stringify({
+            reply: '我觉得这次烤的面包外皮很脆。',
+            feedback: '你问了外皮。',
+            next: '接住这个细节。',
+            ended: false,
+            memory: '本轮说到了烤面包' + n,
+            ...part,
+          }),
+        },
+      },
+    ],
+  })
+test('live practice handles consent, four recent exchanges, a rolling summary, 18 turns, retries and expiry', async (t) => {
+  let calls = 0
+  const x = setup(':memory:', {
+    ...freeTarget,
+    providerFetch: async (_url, options) => {
+      const payload = JSON.parse(String(options?.body))
+      const context = JSON.parse(payload.messages[1].content)
+      const history = payload.messages.slice(3, -1) as { role: string; content: string }[]
+      const data = {
+        ...context,
+        recent: history.filter((x) => x.role === 'user').map((x) => ({ mine: x.content })),
+        learnerMessage: payload.messages.at(-1).content,
+      }
+      assert.equal(payload.messages.at(-1).role, 'user')
+      calls++
+      assert.equal(data.recent.length, Math.min(4, calls - 1))
+      if (calls > 1) {
+        assert.equal(data.recent.at(-1).mine, '学员练习' + (calls - 1))
+        assert.equal(data.memory, '本轮说到了烤面包' + (calls - 1))
+      }
+      assert.ok(!JSON.stringify(data).includes('12345678'))
+      assert.equal(data.learnerMessage, '学员练习' + calls)
+      const flawedNotes = [
+        '学员练习让我想到那家面包店。',
+        '你说过“虚构的另一句话”。',
+        '你提到‘一件没说过的事’。',
+      ]
+      return freeResult(calls, {
+        anchor: '学员练习',
+        ...(calls % 2 === 0 && { feedback: flawedNotes[(calls / 2) % flawedNotes.length] }),
+      })
+    },
+  })
+  t.after(x.close)
+  const a = await x.accept(),
+    other = await x.accept()
+  const req = (path: string, method: string, body: unknown, who = a) =>
+    x.req('learning/free' + path, method, body, who)
+  const start = { consent: true, scene: 'myPost', detail: '烤面包，虚构联系号 13812345678' }
+  assert.equal((await req('/start', 'POST', { ...start, consent: false })).status, 403)
+  assert.equal((await req('/start', 'POST', { ...start, scene: 'constructor' })).status, 422)
+  const first = await req('/start', 'POST', start)
+  let { run } = await first.json()
+  assert.match(run.detail, /〔电话〕/)
+  assert.equal(run.turns, 0)
+  assert.equal((await (await req('', 'GET', undefined, other)).json()).run, null)
+  const op = {
+    version: run.version,
+    command: crypto.randomUUID(),
+    message: '学员练习1',
+    ...freeConsent,
+  }
+  assert.equal((await req('/turn', 'POST', op, other)).status, 404)
+  assert.equal((await req('/turn', 'POST', { ...op, providerConsent: false })).status, 403)
+  assert.equal((await req('/turn', 'POST', { ...op, providerModel: 'stale' })).status, 409)
+  assert.equal(calls, 0)
+  for (let n = 1; n <= 18; n++) {
+    if (n === 9 || n === 17) {
+      assert.equal(
+        (await req('/turn', 'POST', { ...op, version: run.version, command: crypto.randomUUID() }))
+          .status,
+        429,
+      )
+      await x.store.write('UPDATE sessions SET window_start=0')
+    }
+    const body = {
+      ...op,
+      version: run.version,
+      command: crypto.randomUUID(),
+      message: '学员练习' + n,
+    }
+    const r = await req('/turn', 'POST', body)
+    assert.equal(r.status, 200)
+    run = (await r.json()).run
+    assert.equal(run.turns, n)
+    if (n <= 2) {
+      const plan = await (
+        await x.req('learning/plan', 'POST', { profile: completeProfile }, a)
+      ).json()
+      assert.equal(plan.next.href, n === 1 ? '#/learn/free' : '#/analyze/contact')
+    }
+    assert.equal(run.recent.length, Math.min(n, 4))
+    assert.equal(run.recent.at(-1).feedbackSource, n % 2 ? 'model' : 'rule')
+    if (n % 2 === 0) assert.match(run.recent.at(-1).next, /外皮很脆/)
+    assert.ok(!run.recent.at(-1).feedback.includes('虚构的另一句'))
+    const replay = await (await req('/turn', 'POST', body)).json()
+    assert.deepEqual(replay.run, run)
+    assert.equal(calls, n)
+  }
+  assert.equal((await req('/turn', 'POST', op)).status, 409)
+  assert.equal((await req('', 'DELETE', { version: op.version })).status, 409)
+  const ended = await (
+    await req('/turn', 'POST', {
+      ...op,
+      message: '请不要再联系我。',
+      version: run.version,
+      command: crypto.randomUUID(),
+    })
+  ).json()
+  assert.equal(ended.run.ended, true)
+  assert.equal(ended.run.recent.at(-1).reply, '')
+  assert.equal(calls, 18)
+  await x.store.write('UPDATE free_practice SET expires=0')
+  assert.equal((await (await req('', 'GET', undefined)).json()).run, null)
+  await prune(x.store)
+  assert.equal(await x.store.one('SELECT owner FROM free_practice'), undefined)
+})
+test('a pending model answer cannot overwrite a deletion, replacement session or retry after a provider error', async (t) => {
+  let begin!: () => void, release!: () => void
+  const invoked = new Promise<void>((yes) => (begin = yes)),
+    wait = new Promise<void>((yes) => (release = yes))
+  let count = 0
+  const x = setup(':memory:', {
+    ...freeTarget,
+    providerFetch: async () => {
+      count++
+      if (count === 1) {
+        begin()
+        await wait
+      }
+      if (count === 2) return Response.json({ choices: [] })
+      return freeResult(count)
+    },
+  })
+  t.after(x.close)
+  const a = await x.accept()
+  const request = (path: string, body: unknown, method = 'POST') =>
+    x.req('learning/free' + path, method, body, a)
+  const start = async () =>
+    (await (await request('/start', { scene: 'opener', consent: true })).json()).run
+  const old = await start()
+  const body = {
+    ...freeConsent,
+    version: old.version,
+    command: crypto.randomUUID(),
+    message: '我试了一张新速写',
+  }
+  const ongoing = request('/turn', body)
+  await invoked
+  assert.equal((await request('/turn', { ...body, command: crypto.randomUUID() })).status, 409)
+  assert.equal((await request('', { version: old.version }, 'DELETE')).status, 200)
+  const fresh = await start()
+  release()
+  assert.equal((await ongoing).status, 409)
+  const retry = { ...body, version: fresh.version, command: crypto.randomUUID() }
+  assert.equal((await request('/turn', retry)).status, 502)
+  assert.equal((await (await request('', undefined, 'GET')).json()).run.turns, 0)
+  assert.equal((await (await request('/turn', retry)).json()).run.turns, 1)
+  await x.req('workspace', 'DELETE', undefined, a)
+  assert.equal(await x.store.one('SELECT owner FROM free_practice'), undefined)
+  const demo = setup()
+  t.after(demo.close)
+  assert.equal(
+    (
+      await demo.req(
+        'learning/free/start',
+        'POST',
+        { scene: 'opener', consent: true },
+        await demo.accept(),
+      )
+    ).status,
+    503,
+  )
+})
+
+test('obvious off-topic model output is retried once, old answers never become learner turns', async (t) => {
+  let calls = 0
+  const x = setup(':memory:', {
+    ...freeTarget,
+    providerFetch: async (_url, opt) => {
+      calls++
+      const messages = JSON.parse(String(opt?.body)).messages
+      assert.equal(messages.at(-1).content, '橘猫在蜷着还是伸懒腰？我当时很好奇。')
+      if (calls === 2) assert.match(messages[0].content, /重新读/)
+      return freeResult(calls, {
+        anchor: '橘猫',
+        reply: calls === 2 ? '橘猫在晒太阳，伸了个懒腰。' : calls === 3 ? '我们书店主要卖新书。' : '还可以，谢谢。有点忙。',
+      })
+    },
+  })
+  t.after(x.close)
+  const cookie = await x.accept()
+  const start = await (
+    await x.req('learning/free/start', 'POST', { scene: 'opener', consent: true }, cookie)
+  ).json()
+  const op = {
+    message: '橘猫在蜷着还是伸懒腰？我当时很好奇。',
+    version: start.run.version,
+    command: crypto.randomUUID(),
+    ...freeConsent,
+  }
+  const first = await (await x.req('learning/free/turn', 'POST', op, cookie)).json()
+  assert.equal(calls, 2)
+  assert.equal(first.run.turns, 1)
+  assert.match(first.run.recent[0].reply, /懒腰/)
+  const failed = await x.req(
+    'learning/free/turn',
+    'POST',
+    { ...op, version: first.run.version, command: crypto.randomUUID() },
+    cookie,
+  )
+  assert.equal(failed.status, 502)
+  assert.equal(calls, 4)
+  const stored = await (await x.req('learning/free', 'GET', undefined, cookie)).json()
+  assert.deepEqual(stored.run, first.run)
+})

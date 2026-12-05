@@ -26,19 +26,24 @@ import { copyText, Feedback, Gate, message, useWorkspace } from './ui'
 import {
   blankProfile,
   energies,
-  interestList,
+  profileStep,
+  studioReadiness,
   loadProfile,
   holdDraft,
   resumeDraft,
   releaseDraft,
   occasions,
   photoRoles,
+  photoStamp,
   storeProfile,
   themes,
 } from './ownProfile'
 import type { DeviceScope, Moment, OwnProfile, ProfileTheme } from './ownProfile'
 import { lookNotes, referenceCases, shooting } from './studioContent'
+import { profileTasks } from '../shared/studioGuide'
+import type { ProfileTask } from '../shared/learning'
 import { MomentsPanel } from './MomentsPanel'
+import { PhotoGuide } from './StudioGuide'
 import { BioCheck } from './TextReview'
 import { WritingWorkshop } from './WritingWorkshop'
 import { PhotoReference } from './PhotoReference'
@@ -217,6 +222,21 @@ function Album({ p, put }: { p: OwnProfile; put: (p: OwnProfile) => void }) {
         />
       </label>
       <Feedback ok={batchNote} error={batchError} />
+      <PhotoGuide
+        photos={p.photos}
+        apply={async (pick) => {
+          const stamp = pick.cover !== null ? await photoStamp(p.photos[pick.cover]) : undefined
+          if (!mounted.current || latest.current.photos !== p.photos) throw Error('photos changed')
+          let updated = latest.current
+          if (pick.cover !== null)
+            updated = { ...swapPhotos(updated, 0, pick.cover), portraitStamp: stamp }
+          if (pick.activity !== null) {
+            const slot = pick.cover !== null && pick.activity === 0 ? pick.cover : pick.activity
+            updated = swapPhotos(updated, slot, 2)
+          }
+          put(updated)
+        }}
+      />
       <div className="photo-board">
         {photoRoles.map((label, i) => {
           const Icon = roleIcons[i]
@@ -503,7 +523,13 @@ function Basics({ p, put }: Props) {
           onChange={(e) => put({ ...p, name: e.target.value })}
         />
       </label>
-      <WritingWorkshop mode="bio" value={p.bio} apply={(bio) => put({ ...p, bio })} />
+      <WritingWorkshop
+        mode="bio"
+        value={p.bio}
+        interests={p.interests}
+        usePair={(bio, intention) => put({ ...p, bio, intention })}
+        apply={(bio) => put({ ...p, bio })}
+      />
       <label className="field">
         一句真实的介绍
         <textarea
@@ -542,18 +568,33 @@ function Basics({ p, put }: Props) {
     </>
   )
 }
-function workChecks(p: OwnProfile) {
-  return [
-    { label: '昵称与简介', done: !!(p.name.trim() && p.bio.trim()), step: 1 },
-    { label: '近期本人首图', done: !!p.photos[0], step: 0 },
-    { label: '一项真实兴趣', done: !!interestList(p.interests).length, step: 1 },
-    {
-      label: '一套自己的穿搭',
-      done: p.wardrobe.filter((label, i) => label.trim() || p.wardrobePhotos[i]).length >= 2,
-      step: 2,
-    },
-    { label: '两条以上生活动态', done: p.moments.length >= 2, step: 3 },
-  ]
+function PreviewChecks({ p, select }: { p: OwnProfile; select: (step: number) => void }) {
+  const [tasks, setTasks] = useState<ProfileTask[]>([])
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    studioReadiness(p)
+      .then(({ profile, coaching }) => {
+        if (active) {
+          setTasks(profileTasks(profile, coaching))
+          setError('')
+        }
+      })
+      .catch((e) => { if (active) setError(message(e)) })
+    return () => { active = false }
+  }, [p])
+  if (error) return <Feedback error={error} />
+  return (
+    <div className="review-checks">
+      {tasks.map((task) => (
+        <button key={task.title} onClick={() => select(profileStep(task.href.split('/').pop()))}>
+          {task.ready ? <CheckCheck size={17} /> : <Plus size={17} />}
+          <span>{task.title}</span>
+          <small>{task.ready ? '已准备' : '去补充'}</small>
+        </button>
+      ))}
+    </div>
+  )
 }
 function Workbench({ first, locked }: { first: number; locked: boolean }) {
   const [p, setP] = useState<OwnProfile>(blankProfile),
@@ -657,7 +698,6 @@ function Workbench({ first, locked }: { first: number; locked: boolean }) {
       setSaving(false)
     }
   }
-  const checks = workChecks(p)
   const showStudy = step === 0 && !p.photos.some(Boolean) && !mobilePreview
   return (
     <>
@@ -738,15 +778,7 @@ function Workbench({ first, locked }: { first: number; locked: boolean }) {
                     </div>
                     <Eye />
                   </div>
-                  <div className="review-checks">
-                    {checks.map((c) => (
-                      <button key={c.label} onClick={() => select(c.step)}>
-                        {c.done ? <CheckCheck size={17} /> : <Plus size={17} />}
-                        <span>{c.label}</span>
-                        <small>{c.done ? '已准备' : '去补充'}</small>
-                      </button>
-                    ))}
-                  </div>
+                  <PreviewChecks p={p} select={select} />
                   <div className="minor-actions">
                     {(Object.keys(themes) as ProfileTheme[]).map((t) => (
                       <button
@@ -832,6 +864,24 @@ function Workbench({ first, locked }: { first: number; locked: boolean }) {
                   </div>
                   <div className="ready-for-chat">
                     <h3>主页准备好了，再开始认识人</h3>
+                    <p>
+                      要发朋友圈，先导出素材包，解压后选同一条动态目录里的图片，粘贴对应配文。在微信确认顺序和可见范围后手动发布。
+                    </p>
+                    {p.moments.some((m) => m.body.trim()) ? (
+                      <button
+                        className="text-link"
+                        disabled={saving}
+                        onClick={async () => {
+                          if (!dirty || (await save())) window.location.hash = '/learn/free/myPost'
+                        }}
+                      >
+                        {dirty ? '保存主页，用我的动态练接话' : '拿我保存的一条动态练接话'}
+                      </button>
+                    ) : (
+                      <a className="text-link" href="#/learn/free">
+                        用一条虚构动态练习开口
+                      </a>
+                    )}
                     <a className="text-link" href="#/new">
                       认识新人 · 选平台 <ArrowRight size={15} />
                     </a>

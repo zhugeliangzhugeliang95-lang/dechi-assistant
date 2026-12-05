@@ -1,3 +1,5 @@
+import type { ProfileSignals } from '../shared/learning'
+import { normalizedCaption, textSignals } from '../shared/studioGuide'
 import { createStore, del, update, promisifyRequest } from 'idb-keyval'
 import { api } from './ui'
 
@@ -36,6 +38,7 @@ export interface OwnProfile {
   moments: Moment[]
   composing?: Moment
   theme: ProfileTheme
+  portraitStamp?: string
   photos: string[]
 }
 export interface DeviceScope {
@@ -65,12 +68,40 @@ export function blankProfile(): OwnProfile {
     photos: photoRoles.map(() => ''),
   }
 }
+export async function photoStamp(data: string) {
+  if (!data) return ''
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data))
+  return Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, '0')).join('')
+}
 export function interestList(text: string) {
   return text
     .split(/[，,、；;\n]+/u)
     .map((v) => v.trim())
     .filter(Boolean)
     .slice(0, 6)
+}
+export function profileStep(slug?: string) {
+  return Math.max(0, ['photos', 'bio', 'style', 'moments', 'preview'].indexOf(slug || 'photos'))
+}
+export async function studioReadiness(p: OwnProfile) {
+  const profile: ProfileSignals = {
+    portrait: !!p.photos[0],
+    activityPhoto: !!p.photos[2],
+    hasName: !!p.name.trim(),
+    hasBio: !!p.bio.trim(),
+    hasInterest: !!interestList(p.interests).length,
+    hasConversationHook: !!p.intention.trim(),
+    outfitPieces: p.wardrobe.filter((v, i) => v.trim() || p.wardrobePhotos[i]).length,
+    moments: p.moments.length,
+  }
+  const captions = p.moments.map((m) => normalizedCaption(m.body)).filter(Boolean)
+  const coaching = {
+    ...textSignals(p.bio, p.intention, p.interests),
+    portraitChecked: !!p.portraitStamp && p.portraitStamp === (await photoStamp(p.photos[0])),
+    duplicatePost: new Set(captions).size !== captions.length,
+    unfinishedPost: !!(p.composing?.body.trim() || p.composing?.pictures.length),
+  }
+  return { profile, coaching }
 }
 export function momentPhotos(p: OwnProfile, m: Moment) {
   return m.pictures

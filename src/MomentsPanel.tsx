@@ -16,6 +16,7 @@ import type { Moment, OwnProfile } from './ownProfile'
 import { postKinds } from './studioContent'
 import { decodePhoto } from './photoFiles'
 import { copyText, Feedback, message } from './ui'
+import { MomentGuide } from './StudioGuide'
 import { WritingWorkshop } from './WritingWorkshop'
 
 const blank: Moment = { id: '', kind: postKinds[0], body: '', pictures: [] }
@@ -193,6 +194,16 @@ export function MomentsPanel({ p, put }: { p: OwnProfile; put: (v: OwnProfile) =
             placeholder="写一句自己的感受，也可以只发一组图。"
           />
         </label>
+        <MomentGuide
+          key={JSON.stringify([
+            draft.id,
+            draft.body,
+            draft.pictures.length,
+            p.moments.map((m) => [m.id, m.body]),
+          ])}
+          draft={draft}
+          moments={p.moments}
+        />
         <label className="button secondary file-button moment-upload">
           <Images size={16} />
           {reading ? '正在准备配图…' : '从相册添加本条配图'}

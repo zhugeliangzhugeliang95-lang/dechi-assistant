@@ -4,9 +4,11 @@
 
 ## 新手教练协作入口
 
-新手路线在 `/#/learn`。服务入口为 `server/learning.ts`，五组虚构教材在 `server/practiceContent.ts`。简介检查、草稿反馈和对话状态分别在 `server/profileReview.ts`、`server/draftReview.ts`、`server/pace.ts`。居于服务端的练习进度只含脚本位置和教学反馈，浏览器续练用例在 `tests/browser.mjs`。
+新手路线在 `/#/learn`。服务入口为 `server/learning.ts`，五组虚构教材在 `server/practiceContent.ts`。简介检查、草稿反馈和对话状态分别在 `server/profileReview.ts`、`server/draftReview.ts`、`server/pace.ts`。教学脚本的服务端进度只含脚本位置和教学反馈，浏览器续练用例在 `tests/browser.mjs`。
 
-本轮 Gemini 给出三组虚构回归案例，覆盖拒聊私事后转向画展、临时取消一次安排后询问另一次约定、已有待定行程时明确停止联系。针对这些语义差异的接口测试在 `tests/api.test.ts`。复核时可补充其他自然说法，检查同一句换种表达时规则会不会误判。
+在前一版教学脚本协作中，Gemini 给出三组虚构回归案例，覆盖拒聊私事后转向画展、临时取消一次安排后询问另一次约定、已有待定行程时明确停止联系。针对这些语义差异的接口测试在 `tests/api.test.ts`。复核时可补充其他自然说法，检查同一句换种表达时规则会不会误判。
+
+自由陪练现可从 `/#/learn/free` 进入。服务实现见 `server/freePractice.ts`，复用模型适配器 `server/provider.ts`。主页准备服务在 `server/studioGuide.ts`，预览和路线共用 `shared/studioGuide.ts` 的完成条件，端到端新手流程在 `tests/beginner-flow.mjs`。真实模型验收可运行 `npm run build` 后执行 `npm run test:free-model`，需要本机 Ollama 已提供目标模型和可用 Chrome。模型测试使用独立端口、内存数据库及虚构材料。
 
 ## 第一轮协作建议
 

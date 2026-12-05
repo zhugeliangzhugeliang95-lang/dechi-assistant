@@ -1,3 +1,4 @@
+import { beginnerFlow } from './beginner-flow.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdir, readFile } from 'node:fs/promises'
@@ -40,6 +41,7 @@ try {
   const options =
     process.env.PW_CHANNEL === 'chromium' ? {} : { channel: process.env.PW_CHANNEL || 'chrome' }
   browser = await chromium.launch(options)
+  await beginnerFlow(browser, origin)
   await mkdir(output, { recursive: true })
   const desktop = await browser.newContext({
     viewport: { width: 1440, height: 960 },

@@ -29,6 +29,7 @@ export function cloudStore(db: SqlBinding): Store {
 }
 export const DAY = 86_400_000
 export async function prune(db: Store, now = Date.now()) {
+  await db.write('DELETE FROM free_practice WHERE expires <= ?', now)
   await db.write('DELETE FROM memories WHERE expires <= ?', now)
   await db.write('DELETE FROM sessions WHERE expires <= ?', now)
 }
